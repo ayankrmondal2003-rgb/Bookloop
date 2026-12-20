@@ -151,7 +151,7 @@ async function lookupISBN(button) {
 function handoverButton(b,r) {
   if(r.status!=='accepted'||b.sample||(b.demo&&!sharedDemo)||mode==='offline'||b.status==='withdrawn') return '';
   const label=b.mine?'Verify pickup':'Show pickup QR';
-  return btn((b.demo?'Demo · ':'')+label,'handover','secondary',`data-id="${b.id}" data-request="${r.id}"`);
+  return btn((b.demo?'Demo · ':'')+label,'handover','primary',`data-id="${b.id}" data-request="${r.id}"`);
 }
 
 function transferPath(book,rid) {
@@ -160,7 +160,8 @@ function transferPath(book,rid) {
 
 async function openTransfer(book,rid,button) {
   active=book;
-  const intro=`<h3>${esc(book.title)}</h3>${offerTerms(book,book.requests.find(r=>r.id===rid))}${book.demo?'<p class="note">Practice only. No physical book changes hands.</p>':''}`;
+  const req=book.requests.find(r=>r.id===rid);
+  const intro=`<h3>${esc(book.title)}</h3>${offerTerms(book,req)}${book.demo?'<p class="note">Practice only. No physical book changes hands.</p>':''}`;
   if(book.mine) {
     modal('Verify pickup',intro+`<form id="transfer" class="stack" data-request="${rid}">
       <label>Scan the buyer’s QR<input type="file" id="qr-file" accept="image/*" capture="environment"></label>
@@ -175,11 +176,12 @@ async function openTransfer(book,rid,button) {
     const generator=loadCodes().then(()=>true,()=>false);
     const result=await send(transferPath(book,rid)+'/code',{});
     const drawable=await generator;
-    modal('Pickup QR',intro+`<div class="ticket">
+    modal('Pickup QR',`<div class="ticket"><h3>${esc(book.title)}</h3>
       ${drawable?'<canvas id="qr" aria-label="Pickup QR code"></canvas>':'<p>The QR image could not load. Read this code to the seller.</p>'}
       <strong>${esc(result.code.match(/.{4}/g).join(' '))}</strong>
-      <p>Show only to the seller at handover. Valid for 10 minutes. Opening a new code replaces this one.</p>
-      ${btn('Done','close','secondary full')}</div>`);
+      <span class="valid">${icon('clock',16)}<span>Valid for 10 minutes</span></span></div>
+      ${meetingBox(book,req)}${offerTerms(book,req)}${book.demo?'<p class="note">Practice only. No physical book changes hands.</p>':''}
+      <p class="ticket-help">Show only to the seller at handover. Opening a new code replaces this one.</p>`,'screen','',{foot:btn('Done','close')});
     if(drawable) BookCodes.draw($('#qr'),result.code);
   } finally { busy=button.disabled=false; }
 }
@@ -241,7 +243,7 @@ async function checkActivity() {
     if(page==='activity'||page==='saved') render();
     else {
       header();
-      if(!filters.college||campuses().includes(filters.college)) grid();
+      if(!filters.college||campuses().includes(filters.college)) { grid();updateHome(); }
       else { filters.college='';render(); }
     }
     if(incoming) tell('New message - '+incoming.title);
@@ -415,13 +417,13 @@ function chatButton(b,r) {
 async function openChat(book,rid) {
   const req=book.requests.find(r=>r.id===rid);
   modal(book.mine?'Chat with buyer':'Chat with seller',`<div class="thread">
-    <strong>${esc(book.title)}</strong><p class="help">${esc(req.place)} &middot; ${when(req)}</p>
-    <div id="messages" role="log" aria-label="Pickup messages">Loading messages...</div>
-    <form id="chat" class="stack" data-id="${book.id}" data-request="${rid}">
-      <label>Message<textarea required name="message" rows="2" maxlength="240" placeholder="Ask about the book or meeting point"></textarea></label>
-      <p class="help">This chat is for you and your pickup partner. Keep contact details and pickup codes private. Updates every 15 seconds.</p>
-      <button class="btn primary" disabled>Send message</button>
-    </form><p id="chat-status" class="help"></p></div>`);
+    <div class="chat-book">${imageFor(book)}<div><strong class="title">${esc(book.title)}</strong><span>${when(req)}</span><span class="muted">${esc(req.place)}</span></div></div>
+    <p class="caution">${icon('shield',18)}<span>This chat is for you and your pickup partner. Keep contact details and pickup codes private.</span></p>
+    <div id="messages" role="log" aria-label="Pickup messages">Loading messages...</div></div>`,'screen chat','',{lead:'left',
+    foot:`<form id="chat" data-id="${book.id}" data-request="${rid}">
+      <textarea required name="message" rows="1" maxlength="240" aria-label="Message" placeholder="Ask about the book or meeting point"></textarea>
+      <button class="btn primary" disabled aria-label="Send message">${icon('right',22)}</button>
+    </form><p class="help"><span id="chat-status"></span> · Updates every 15 seconds</p>`});
   await syncChat($('#chat'));
 }
 async function syncChat(form,text) {
@@ -443,9 +445,9 @@ async function syncChat(form,text) {
     log.innerHTML=data.messages.map(m=>{
       const mine=m.role===(book.mine?'seller':'buyer');
       const time=new Date(m.at).toLocaleString('en-IN',{timeZone:'Asia/Kolkata',day:'numeric',month:'short',hour:'numeric',minute:'2-digit'});
-      return `<div class="bubble ${mine?'outbound':''}"><small>${mine?'You':book.mine?'Buyer':'Seller'} &middot; ${esc(time)} IST</small><p>${esc(m.text)}</p></div>`;
+      return `<div class="message ${mine?'outbound':''}"><p class="bubble">${esc(m.text)}</p><small>${mine?'You':book.mine?'Buyer':'Seller'} · ${esc(time)} IST</small></div>`;
     }).join('')||'<p class="help">No messages yet. Start the conversation below.</p>';
-    log.scrollTop=log.scrollHeight;
+    panel.scrollTop=panel.scrollHeight;
     if(text!==undefined&&field.value===text) field.value='';
     form.hidden=!data.open;
     $('#chat-status').textContent=data.open?data.messages.length+' of 30 messages':'This conversation is read-only.';

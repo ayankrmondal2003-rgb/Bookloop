@@ -6,16 +6,16 @@ const prefs=(()=>{
     try { const v=JSON.parse(localStorage.getItem('bl:'+key)); return allowed.includes(v)?v:fallback; } catch { return fallback; }
   };
   const root=document.documentElement,system=matchMedia('(prefers-color-scheme: dark)');
-  const state={languages,lang:load('lang',Object.keys(languages),'en'),theme:load('theme',themes,'light')};
+  const state={languages,lang:load('lang',Object.keys(languages),'en'),theme:load('look',themes,'dark')};
   function paint() {
     const dark=state.theme==='dark'||(state.theme==='system'&&system.matches);
     root.dataset.theme=dark?'dark':'light';
     root.lang=state.lang==='en'?'en-IN':state.lang;
-    document.querySelector('meta[name=theme-color]')?.setAttribute('content',dark?'#0f1c2b':'#f9faf9');
+    document.querySelector('meta[name=theme-color]')?.setAttribute('content',dark?'#0d1322':'#f6f7fb');
   }
   state.set=(key,value)=>{
     state[key]=value;
-    try { localStorage.setItem('bl:'+key,JSON.stringify(value)); } catch {}
+    try { localStorage.setItem('bl:'+(key==='theme'?'look':key),JSON.stringify(value)); } catch {}
     paint();
   };
   system.addEventListener('change',paint);
@@ -25,6 +25,118 @@ const prefs=(()=>{
 
 // English | Bengali | Hindi. "#" stands for a number. Text without an entry stays in English.
 const phrases=`
+Chat|কথাবার্তা|बातचीत
+Notifications|বিজ্ঞপ্তি|सूचनाएँ
+Give your textbooks a second semester.|আপনার পাঠ্যবইকে দিন আরও একটি সেমিস্টার।|अपनी किताबों को दें एक और सेमेस्टर।
+Buy, sell, exchange or donate textbooks with students on your campus. Meet at a safe pickup point and pay in person.|নিজের ক্যাম্পাসে বই কিনুন, বিক্রি করুন, বিনিময় বা দান করুন। নিরাপদ জায়গায় দেখা করে হাতে হাতে টাকা দিন।|अपने कैंपस में किताबें खरीदें, बेचें, बदलें या दान करें। सुरक्षित जगह मिलें और वहीं भुगतान करें।
+How pickup works|কীভাবে বই নেবেন|किताब कैसे लें
+Pickup point|দেখা করার জায়গা|मिलने की जगह
+Request pickup|অনুরোধ করুন|अनुरोध करें
+View listing|বই দেখুন|किताब देखें
+Swap overview|এক নজরে বিনিময়|अदला-बदली का सार
+Books listed|মোট বই|कुल किताबें
+Pickups booked|ঠিক হওয়া দেখা|तय मुलाकातें
+Avg. saving|গড় সাশ্রয়|औसत बचत
+Books reused|হাতবদল|दोबारा इस्तेमाल
++# demo books|+#টি ডেমো বই|+# डेमो किताबें
+Available now|এখন আছে|अभी उपलब्ध
+In progress|চলছে|जारी
+vs new price|নতুনের তুলনায়|नई की तुलना में
+Your campus at a glance|এক নজরে আপনার ক্যাম্পাস|एक नज़र में आपका कैंपस
+Subject mix|বিষয় অনুযায়ী|विषय के अनुसार
+Books available now|এখন যে বইগুলি আছে|अभी उपलब्ध किताबें
+active listings|টি বই আছে|किताबें उपलब्ध
+Other|অন্যান্য|अन्य
+Books by price|দাম অনুযায়ী বই|दाम के अनुसार किताबें
+Asking prices in rupees|চাওয়া দাম, টাকায়|माँगा गया दाम, रुपयों में
+No books for sale yet.|এখনও বিক্রির বই নেই।|अभी बिक्री के लिए कोई किताब नहीं।
+Your next pickup|আপনার পরের দেখা|आपकी अगली मुलाकात
+Nothing booked yet|এখনও কিছু ঠিক হয়নি|अभी कुछ तय नहीं
+Sign in to request a book and see your pickup here.|বই চাইতে ও দেখা করার তথ্য দেখতে সাইন ইন করুন।|किताब माँगने और मुलाकात देखने के लिए साइन इन करें।
+Request a book and your meeting details will show here.|বই চাইলে দেখা করার তথ্য এখানে দেখাবে।|किताब माँगें, मुलाकात की जानकारी यहाँ दिखेगी।
+Confirmed|নিশ্চিত|पक्का
+Waiting|অপেক্ষায়|इंतज़ार
+Recent messages|সাম্প্রতিক বার্তা|हाल के संदेश
+Chat with your pickup partner|যার সঙ্গে দেখা করবেন তার সঙ্গে কথা|मिलने वाले छात्र से बातचीत
+View all|সব দেখুন|सभी देखें
+Sign in to chat about a pickup.|কথা বলতে সাইন ইন করুন।|बातचीत के लिए साइन इन करें।
+A chat opens when you request a book or a student requests yours.|কেউ বই চাইলে কথাবার্তা শুরু হবে।|किताब माँगने पर बातचीत शुरू होगी।
+No chats yet|এখনও কথাবার্তা নেই|अभी कोई बातचीत नहीं
+# message|#টি বার্তা|# संदेश
+# messages|#টি বার্তা|# संदेश
+# new|#টি নতুন|# नए
+Request a book|বই চান|किताब माँगें
+Choose a meeting point on campus, a date and a time.|ক্যাম্পাসে জায়গা, তারিখ ও সময় বাছুন।|कैंपस में जगह, तारीख और समय चुनें।
+Wait for the seller|বিক্রেতার উত্তরের অপেক্ষা|विक्रेता का इंतज़ार
+The seller accepts, and the copy is reserved for you.|বিক্রেতা রাজি হলে বইটি আপনার জন্য রাখা হবে।|विक्रेता के मानने पर किताब आपके लिए रखी जाएगी।
+Meet and inspect|দেখা করে বই দেখুন|मिलें और किताब जाँचें
+Meet in a public place and check the book before you pay.|খোলা জায়গায় দেখা করুন, টাকা দেওয়ার আগে বই দেখে নিন।|खुली जगह मिलें और भुगतान से पहले किताब जाँचें।
+Show your pickup QR|QR কোড দেখান|QR कोड दिखाएँ
+The seller scans it to confirm the book was handed over.|বই দেওয়া নিশ্চিত করতে বিক্রেতা এটি স্ক্যান করবেন।|किताब देने की पुष्टि के लिए विक्रेता इसे स्कैन करेगा।
+Visitor|অতিথি|मेहमान
+Buyer|ক্রেতা|खरीदार
+Seller|বিক্রেতা|विक्रेता
+How it works|কীভাবে চলে|कैसे काम करता है
+Create free account|বিনামূল্যে অ্যাকাউন্ট খুলুন|मुफ़्त खाता बनाएँ
+Find the books for your next semester.|পরের সেমিস্টারের বই খুঁজে নিন।|अगले सेमेस्टर की किताबें खोजें।
+Search books from students on your campus, request a pickup and check the copy before you pay.|ক্যাম্পাসের ছাত্রছাত্রীদের বই খুঁজুন, অনুরোধ করুন, টাকা দেওয়ার আগে বই দেখে নিন।|अपने कैंपस के छात्रों की किताबें खोजें, अनुरोध करें और भुगतान से पहले किताब जाँचें।
+Pass your books to the next student.|আপনার বই দিন পরের ছাত্রকে।|अपनी किताबें अगले छात्र को दें।
+List a book with four photos, answer requests and hand it over on campus.|চারটি ছবি দিয়ে বই যোগ করুন, অনুরোধের উত্তর দিন, ক্যাম্পাসে হাতে দিন।|चार फ़ोटो के साथ किताब जोड़ें, अनुरोधों का जवाब दें और कैंपस में सौंपें।
+Get book alerts|বই এলে জানান|किताब आने पर बताएँ
+My listings|আমার বই|मेरी किताबें
+Choose your view|আপনার ভূমিকা বাছুন|अपनी भूमिका चुनें
+Show details|বিস্তারিত দেখুন|विवरण देखें
+Your buying|আপনার কেনাকাটা|आपकी खरीदारी
+Your selling|আপনার বিক্রি|आपकी बिक्री
+Requests sent|পাঠানো অনুরোধ|भेजे गए अनुरोध
+On your list|আপনার তালিকায়|आपकी सूची में
+Alert matches|অ্যালার্টে মিল|अलर्ट के मिलान
+New books|নতুন বই|नई किताबें
+Your books|আপনার বই|आपकी किताबें
+Requests|অনুরোধ|अनुरोध
+To answer|উত্তর বাকি|जवाब बाकी
+Passed on|দেওয়া বই|दी गई किताबें
+Your buying desk|আপনার কেনার ডেস্ক|आपका खरीदारी डेस्क
+Your selling desk|আপনার বিক্রির ডেস্ক|आपका बिक्री डेस्क
+Your next handover|পরের বই দেওয়া|अगली किताब सौंपना
+When you accept a request, the meeting details will show here.|অনুরোধ মেনে নিলে দেখা করার তথ্য এখানে দেখাবে।|अनुरोध मानने पर मुलाकात की जानकारी यहाँ दिखेगी।
+Requests to answer|যেসব অনুরোধের উত্তর বাকি|जवाब के इंतज़ार में अनुरोध
+Students who want your books|যারা আপনার বই চান|जो छात्र आपकी किताबें चाहते हैं
+Answer requests|উত্তর দিন|जवाब दें
+No one is waiting for your answer.|কারও উত্তর বাকি নেই।|किसी का जवाब बाकी नहीं।
+Your listings|আপনার দেওয়া বই|आपकी लिस्टिंग
+Most requested first|বেশি চাওয়া বই আগে|सबसे ज़्यादा माँगी गई पहले
+# request|#টি অনুরোধ|# अनुरोध
+# requests|#টি অনুরোধ|# अनुरोध
+Have a book you finished with? Add it here for the next student.|পড়া শেষ এমন বই আছে? পরের ছাত্রের জন্য এখানে যোগ করুন।|पढ़ी हुई किताब है? अगले छात्र के लिए यहाँ जोड़ें।
+Saved for later|পরে দেখার জন্য|बाद के लिए सहेजी
+Books on your list|আপনার তালিকার বই|आपकी सूची की किताबें
+Tap the bookmark on a book to keep it here.|বই এখানে রাখতে বুকমার্কে চাপ দিন।|किताब यहाँ रखने के लिए बुकमार्क दबाएँ।
+Chats with buyers|ক্রেতাদের সঙ্গে কথা|खरीदारों से बातचीत
+Chats with sellers|বিক্রেতাদের সঙ্গে কথা|विक्रेताओं से बातचीत
+A chat opens when a student requests your book.|কেউ আপনার বই চাইলে কথা শুরু হবে।|कोई आपकी किताब माँगे तो बातचीत शुरू होगी।
+A chat opens when you request a book.|আপনি বই চাইলে কথা শুরু হবে।|किताब माँगने पर बातचीत शुरू होगी।
+Want a book?|বই চান?|किताब चाहिए?
+For buyers|ক্রেতাদের জন্য|खरीदारों के लिए
+Search by title, author or campus|নাম, লেখক বা ক্যাম্পাস দিয়ে খুঁজুন|नाम, लेखक या कैंपस से खोजें
+Request a pickup time and place|দেখা করার সময় ও জায়গা জানান|मिलने का समय और जगह चुनें
+Check the book, then pay in person|বই দেখে হাতে টাকা দিন|किताब जाँचें, फिर वहीं भुगतान करें
+Have books to sell?|বই বিক্রি করবেন?|किताबें बेचनी हैं?
+For sellers|বিক্রেতাদের জন্য|विक्रेताओं के लिए
+Create a free account with your email|ইমেল দিয়ে বিনামূল্যে অ্যাকাউন্ট খুলুন|ईमेल से मुफ़्त खाता बनाएँ
+Add four photos and your price|চারটি ছবি ও দাম দিন|चार फ़ोटो और दाम जोड़ें
+Accept a request and meet on campus|অনুরোধ মেনে ক্যাম্পাসে দেখা করুন|अनुरोध मानें और कैंपस में मिलें
+Newest|নতুন|नई
+All|সব|सभी
+# book|#টি বই|# किताब
+# books|#টি বই|# किताबें
+Practice only|শুধু অনুশীলন|सिर्फ़ अभ्यास
+Valid for 10 minutes|১০ মিনিট বৈধ|10 मिनट तक मान्य
+Show only to the seller at handover. Opening a new code replaces this one.|শুধু বই নেওয়ার সময় বিক্রেতাকে দেখান। নতুন কোড খুললে এটি বাতিল হবে।|सिर्फ़ किताब लेते समय विक्रेता को दिखाएँ। नया कोड खोलने पर यह बदल जाएगा।
+# of # messages|#/#টি বার্তা|#/# संदेश
+Updates every 15 seconds|প্রতি ১৫ সেকেন্ডে আপডেট হয়|हर 15 सेकंड में अपडेट होता है
+This chat is for you and your pickup partner. Keep contact details and pickup codes private.|এই কথাবার্তা শুধু আপনাদের দুজনের। ফোন নম্বর ও কোড এখানে লিখবেন না।|यह बातचीत सिर्फ़ आप दोनों के लिए है। फ़ोन नंबर और कोड यहाँ न लिखें।
+Ask about the book or meeting point|বই বা জায়গা নিয়ে লিখুন|किताब या जगह के बारे में पूछें
 Browse|খুঁজুন|खोजें
 Saved|সংরক্ষিত|सहेजी गई
 My activity|আমার কার্যকলাপ|मेरी गतिविधि

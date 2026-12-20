@@ -10,8 +10,9 @@ window.addEventListener('pagehide',stopCamera);
 document.addEventListener('visibilitychange',()=>{
   if(document.hidden&&stream){ stopCamera(); if(panel.open&&draft) capture(); }
 });
+const shortViews=['Front','Back','Spine','Page / wear'];
 function steps(n) {
-  return `<div class="steps">${['Photos','Details','Review'].map((s,i)=>`<span class="${i<=n?'done':''}" ${i===n?'aria-current="step"':''}>${i<n?icon('check',16):i+1} ${s}</span>`).join('')}</div>`;
+  return `<div class="steps">${['Photos','Details','Review'].map((s,i)=>`<span class="${i<=n?'done':''}" ${i===n?'aria-current="step"':''}><b>${i+1}</b> ${s}</span>`).join('')}</div>`;
 }
 function capture(index=draft.index,message='') {
   draft.index=index;
@@ -20,21 +21,21 @@ function capture(index=draft.index,message='') {
   const warning=photo&&!photo.reviewed;
   modal('List a book',`${steps(0)}
     <div class="capture-head"><h3>${label}</h3><small>${index+1} / 4</small></div><p>${views[index][1]}</p>
-    <div class="slots">${views.map(([view],i)=>`<button data-do="slot" data-n="${i}" class="${index===i?'chosen':''}" aria-label="${view}">
-      ${draft.photos[i]?`<img src="${draft.photos[i].data}" alt="">${icon(draft.photos[i].reviewed?'check':'alert',16)}`:icon('camera',19)}
-      <span>${['Front','Back','Spine','Page / wear'][i]}</span></button>`).join('')}</div>
     ${photo?`<div class="preview"><img src="${photo.data}" alt="${label}"></div>`:
       `<div class="guide ${index===2?'spine':''}"><div>${icon('book',38)}</div><span>Keep the entire ${['cover','back','spine','page'][index]} visible</span></div>`}
     ${warning?`<div class="warning" role="alert"><strong>Retake recommended</strong> ${esc(photo.warnings.join(' '))}</div>`:
-      photo?`<p class="checked">${icon('check',17)} ${photo.warnings.length?'Manually reviewed':'Photo added'} · Check that the wear is visible.</p>`:''}
+      photo?`<p class="advice checked">${icon('check',15)}<span>${photo.warnings.length?'Manually reviewed':'Photo added'} · Check that the wear is visible.</span></p>`:''}
     ${message?`<p class="warning" role="alert">${esc(message)}</p>`:''}
-    <div class="capture-tools">${btn(icon('camera')+(photo?' Retake':' Take photo'),'camera',photo?'secondary':'primary')}
-      ${btn(icon('photo')+' Choose file','file','secondary')}</div>
+    <div class="slots">${views.map(([view],i)=>`<button data-do="slot" data-n="${i}" class="${index===i?'chosen':''}" aria-label="${view}">
+      <span class="shot">${draft.photos[i]?`<img src="${draft.photos[i].data}" alt="">${draft.photos[i].reviewed?'':icon('alert',16)}`:icon('camera')}</span>
+      <small>${shortViews[i]}</small></button>`).join('')}</div>
+    <div class="capture-tools">${btn(photo?'Retake':'Take photo','camera','secondary')}
+      ${btn('Choose file','file','secondary')}</div>
     <input hidden id="upload" type="file" accept="image/jpeg,image/png,image/webp,image/heic,image/heif">
     <input hidden id="native" type="file" accept="image/*" capture="environment">
-    ${warning?btn('Use after manual review','override','primary full'):photo?btn((complete?'Continue to details':'Next photo')+icon('right',18),complete?'details':'next','primary full'):''}
-    <p class="help">Use your own photos. For a set, show every book in the cover and spine photos. Keep names and contact details out of view. We check light and focus on this device and remove location metadata.</p>
-    ${btn('Discard draft','discard','text discard')}`,'seller');
+    <p class="help">Use your own photos. For a set, show every book in the cover and spine photos. Keep names and contact details out of view. We check light and focus on this device and remove location metadata.</p>`,
+    'seller screen','',{action:btn('Discard draft','discard','text'),
+      foot:warning?btn('Use after manual review','override'):photo?btn(complete?'Continue to details':'Next photo',complete?'details':'next'):''});
 }
 async function openCamera() {
   if(!navigator.mediaDevices?.getUserMedia) {
@@ -45,7 +46,7 @@ async function openCamera() {
     <div class="camera ${i===2?'spine':''}"><video playsinline muted autoplay></video><div class="corners"></div></div>
     <p class="caption" id="meter" aria-live="polite">Starting camera…</p>
     ${btn(icon('camera')+' Capture photo','shutter','primary full','disabled')}
-    ${btn('Use a file instead','fallback','secondary full')}`,'seller','return');
+    ${btn('Use a file instead','fallback','secondary full')}`,'seller screen','return');
   const token=cameraVersion;
   try {
     const handle=await navigator.mediaDevices.getUserMedia({audio:false,video:{facingMode:{ideal:'environment'},width:{ideal:1920},height:{ideal:1440}}});
@@ -101,8 +102,8 @@ function showDetails() {
       <div id="price-guide" aria-live="polite"></div>
       <label>Notes on wear (optional)<textarea name="notes" maxlength="300" rows="3" placeholder="Mention marks, creases or missing pages.">${esc(f.notes)}</textarea></label>
       <p class="help">Describe the book yourself. Leave phone numbers, handles and links out of the listing.</p>
-      <button class="btn primary">Review listing ${icon('right',18)}</button>
-    </form>`,'seller','return');
+      <button class="btn primary">Review listing</button>
+    </form>`,'seller screen','return');
   updateListingType();
 }
 // Mirrors the server check. Valid ISBNs are removed before looking for phone numbers.
@@ -130,7 +131,7 @@ function reviewForm(fields) {
   else delete clean.newPrice;
   draft.fields=clean;
   modal('Review listing',`${steps(2)}
-    <div class="review-images">${draft.photos.map((p,i)=>`<button data-do="slot" data-n="${i}"><img src="${p.data}" alt="${views[i][0]}"><small>${['Front','Back','Spine','Page / wear'][i]}</small></button>`).join('')}</div>
+    <div class="review-images">${draft.photos.map((p,i)=>`<button data-do="slot" data-n="${i}"><span class="shot"><img src="${p.data}" alt="${views[i][0]}"></span><small>${shortViews[i]}</small></button>`).join('')}</div>
     <div class="row"><h3>${esc(clean.title)}</h3><strong class="price">${priceLabel(clean)}</strong></div>
     ${tags(clean)}${setList(clean)}${offerTerms(clean)}
     <p>${esc(clean.author)} · ${esc(edition(clean))}</p><p class="location">${icon('pin',17)}${esc(clean.college)}</p>
@@ -139,8 +140,8 @@ function reviewForm(fields) {
     ${badge(clean)}<p class="notes">${esc(clean.notes)}</p>
     <div class="row">${btn(icon('camera',17)+' Edit photos','return','text') }${btn(icon('edit',17)+' Edit details','details','text')}</div>
     <div class="note">${mode==='aws'?'Anyone can see and copy your photos and listing. Keep personal details out.':'This copy stays on the local server.'} Confirm the photos and description accurately show the book’s condition.</div>
-    ${mode==='aws'?'<label><input id="consent" type="checkbox"> I approve public sharing of these four genuine photos and the listing details.</label>':''}
-    ${btn('Create listing','publish','primary full')}`,'seller','details');
+    ${mode==='aws'?'<label class="check"><input id="consent" type="checkbox"> I approve public sharing of these four genuine photos and the listing details.</label>':''}
+    `,'seller screen','details',{foot:btn('Create listing','publish')});
 }
 async function sellAction(action,button,index) {
   if(action==='sell'){

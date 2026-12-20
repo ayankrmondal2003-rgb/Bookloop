@@ -23,13 +23,14 @@ function warn(error) {
     box.scrollIntoView({block:'nearest'});
   } else tell(error.message);
 }
-function modal(title,body,cls='',back='') {
+function modal(title,body,cls='',back='',{foot='',action='',lead='x'}={}) {
   stopCamera();
   panel.className=cls;
-  panel.innerHTML=`<div class="dialog-head">${back?btn(icon('left'),back,'circle','aria-label="Back"'):''}
+  panel.innerHTML=`<div class="dialog-head">${back?btn(icon('left'),back,'circle','aria-label="Back"'):btn(icon(lead),'close','circle','aria-label="Close"')}
     <h2 id="panelTitle" tabindex="-1">${esc(title)}</h2>
-    ${btn(icon('x'),'close','circle','aria-label="Close"')}</div>
-    <div class="dialog-body">${body}<p id="error" class="warning" role="alert" hidden></p></div>`;
+    ${action}${back?btn(icon('x'),'close','circle','aria-label="Close"'):''}</div>
+    <div class="dialog-body">${body}<p id="error" class="warning" role="alert" hidden></p></div>
+    ${foot?`<div class="dialog-foot">${foot}</div>`:''}`;
   if(!panel.open) panel.showModal();
   $('#panelTitle').focus({preventScroll:true}); panel.scrollTop=0; hydrate(panel);
 }
@@ -83,44 +84,38 @@ function profile() {
 }
 function header() {
   const inbound=books.some(b=>b.requests.some(r=>r.unread||(r.proposal&&r.proposal.by!==roleOf(b))||(b.mine&&r.status==='pending'&&future(r))));
-  const fresh=newMatches().size;
+  const fresh=newMatches().size,guest=mode==='aws'&&!token,account=mode==='aws'?(token?'Account':'Sign in'):students[user];
   $('#header').innerHTML=`<div class="wrap bar">
-    <button data-do="browse" class="brand"><img width="36" height="34" alt="" src="art/mark.svg">BookLoop</button>
-    <nav aria-label="Marketplace">${[['browse','grid','Browse'],['saved','save','Saved'],['activity','bag','My activity']].map(([p,i,s])=>
-      `<button class="${page===p?'current':''}" data-do="${p}" ${page===p?'aria-current="page"':''}>${icon(i,18)}${s}${(p==='activity'&&inbound)||(p==='saved'&&fresh)?'<span class="dot" aria-label="New activity"></span>':''}</button>`).join('')}</nav>
-    ${btn(icon('plus')+'<span>List<span class="long"> a book</span></span>','sell','primary sell')}
-    <button class="profile" data-do="profile"><span class="avatar">${mode==='aws'?icon('shield'):students[user][0]}</span>
-      <span><small>${modeName()}</small>${mode==='aws'?(token?'Account':'Sign in'):students[user]}</span>${icon('down',15)}</button>
+    <button data-do="browse" class="brand"><span class="logo">${icon('tome',18)}</span>BookLoop.</button>
+    <nav aria-label="Marketplace">${[['browse','grid','Browse'],['saved','save','Saved'],['sell','plus','List a book'],...(guest?[['pickup-help','shield','How it works']]:[['activity','bag','My activity'],['chats','send','Chat']])].map(([p,i,s])=>
+      `<button class="${p==='sell'?'nav-sell':p==='chats'?'nav-chat':page===p?'current':''}" data-do="${p}" ${page===p?'aria-current="page"':''}><span class="nav-icon">${icon(i,22)}</span>${s}${(p==='activity'&&inbound)||(p==='saved'&&fresh)?'<span class="dot" aria-label="New activity"></span>':''}</button>`).join('')}</nav>
+    ${guest?'':btn(icon('bell',18)+(inbound?'<span class="dot"></span>':''),'activity','circle bell','aria-label="Notifications"')}
+    ${btn(icon('plus',17)+'List a book','sell','primary sell')}
+    <button class="profile ${guest?'guest':''}" data-do="profile" aria-label="${account}"><span class="avatar">${mode==='aws'?icon('shield'):students[user][0]}</span>
+      <span class="who"><small>${roleNames[role()]}</small>${account}</span>${icon('down',15)}</button>
   </div>`;
-  $('#footer').innerHTML=`<span>${icon('book',17)} BookLoop · Winter Book Swap</span><span class="foot-prefs">${preferenceControls()}</span><span>${modeName()} · ${mode==='aws'||demoCatalog.length?'Campus pickup only':'Local pickup practice'}</span>`;
+  $('#footer').innerHTML=`<span><span class="logo">${icon('tome',14)}</span>BookLoop · Winter Book Swap</span><span class="foot-prefs">${preferenceControls()}</span><span>${modeName()} · ${mode==='aws'||demoCatalog.length?'Campus pickup only':'Local pickup practice'}</span>`;
 }
 function campuses(includeDemo=true){return [...new Set(books.filter(b=>b.status!=='withdrawn'&&(includeDemo||!b.demo)).map(b=>b.college))].sort();}
-function banner() {
-  return `<section class="hero">
-    <img class="scene" src="art/hero.svg" alt="">
-    <div class="intro"><div class="eyebrow">${icon('snow',18)} Campus marketplace</div>
-      <h1>Winter Book Swap</h1>
-      <p>Buy, sell, exchange or donate textbooks on campus.</p>
-    </div>
-    <form id="search" class="search" role="search">
-      <label class="query">${icon('search',21)}<input type="search" aria-label="Search by title, author, subject, edition or college" placeholder="Title, author or campus" value="${esc(filters.q)}"></label>
-      <label class="college">${icon('campus',20)}
-        <select aria-label="College" id="campus">${option('','All colleges',filters.college)}${campuses().map(c=>option(c,c,filters.college)).join('')}</select>${icon('down',16)}
-      </label>
-      <button type="submit" class="btn primary" aria-label="Search books">${icon('right',21)}</button>
-    </form>
-  </section>`;
+function searchBar() {
+  return `<form id="search" role="search"><label class="query">${icon('search',17)}<input type="search" enterkeyhint="search" aria-label="Search by title, author, subject, edition or college" placeholder="Title, author or campus" value="${esc(filters.q)}"></label></form>`;
+}
+function offerChips() {
+  return [['','All'],['sale','For sale'],['exchange','Exchange'],['donation','Free']].map(([value,label])=>
+    btn(label,'offer','chip',`data-offer="${value}" aria-pressed="${filters.listingType===value}"`)).join('');
 }
 function render() {
   observer.disconnect(); header();
-  $('#main').innerHTML=page==='activity'?activity():`${page==='browse'?banner():''}
-    ${page==='saved'?wishlistPanel():''}
-    <section class="market"><div class="toolbar">
-    <h2>${page==='saved'?'Saved books':'Browse books'} <span class="count" id="count"></span></h2>
-    <div class="tools">${btn(icon('filters',18)+'<span>Filters</span>','filters','secondary','id="filterBtn" aria-label="Filters"')}
-      <label class="btn secondary sort">${icon('sort',17)}<select aria-label="Sort books" id="sort">
-      ${['Newest first','Lowest price','Highest price'].map(s=>option(s,s,filters.sort)).join('')}</select>${icon('down',15)}</label>
-    </div></div>${demoCatalog.length?`<div class="demo-bar">
+  document.body.dataset.page=page; document.body.classList.remove('searching');
+  $('#main').innerHTML=page==='activity'?activity():`
+    ${searchBar()}${page==='saved'?wishlistPanel():hero()+glance()}
+    <section class="market" id="books"><div class="heading">
+    ${page==='saved'?'<h1>Saved books</h1>':'<h2>Browse books</h2>'}
+    <div class="tools">${btn('Filters'+icon('funnel',15),'filters','','id="filterBtn"')}<label class="sort"><select aria-label="Sort books" id="sort">
+      ${[['Newest first','Newest'],['Lowest price','Lowest price'],['Highest price','Highest price']].map(([v,s])=>option(v,s,filters.sort)).join('')}</select>${icon('down',15)}</label></div>
+    <label class="college">${icon('campus',16)}<span id="count"></span>
+      <select aria-label="College" id="campus">${option('','All colleges',filters.college)}${campuses().map(c=>option(c,c,filters.college)).join('')}</select>${icon('down',14)}</label>
+    </div><div class="chips" id="offers" role="group" aria-label="Offer type"></div>${demoCatalog.length?`<div class="demo-bar">
       <span><b>DEMO</b> Only marked books have sample prices and simulated pickups.</span>
       <select id="kind" aria-label="Listing type">${option('','All listings',filters.kind)}${option('real','Real listings only',filters.kind)}${option('demo','Demo books only',filters.kind)}</select>
     </div>`:''}<div id="applied"></div><div id="grid"></div></section>`;
@@ -139,19 +134,26 @@ function grid() {
     &&(!filters.semester||b.semester===Number(filters.semester))
     &&(!filters.max||b.price<=Number(filters.max)));
   if(filters.sort!=='Newest first') filtered.sort((a,b)=>(a.price-b.price)*(filters.sort==='Lowest price'?1:-1));
-  $('#count').textContent=filtered.length;
-  const applied=[listingTypes[filters.listingType],filters.condition,filters.course,filters.semester?'Semester '+filters.semester:'',filters.max?'Up to '+money(filters.max):''].filter(Boolean);
+  $('#count').innerHTML=`<span>${filtered.length} ${filtered.length===1?'book':'books'}</span> ·`;
+  $('#offers').innerHTML=offerChips();
+  document.body.classList.toggle('searching',!!keyword);
+  if($('#heroColleges')) $('#heroColleges').innerHTML=heroColleges();
+  const narrowed=keyword||filters.kind||filters.college||filters.listingType;
+  const applied=[filters.condition,filters.course,filters.semester?'Semester '+filters.semester:'',filters.max?'Up to '+money(filters.max):''].filter(Boolean);
   $('#applied').innerHTML=applied.length?`<div class="applied">${esc(applied.join(' · '))}${btn('Clear filters','reset','text')}</div>`:'';
-  const empty=page==='saved'&&!saved.length?'Save a book with the bookmark icon to find it here.':keyword||filters.kind||filters.college||applied.length?'No books match those filters.':'No available books yet. List the first one on your campus.';
+  const empty=page==='saved'&&!saved.length?'Save a book with the bookmark icon to find it here.':narrowed||applied.length?'No books match those filters.':'No available books yet. List the first one on your campus.';
   $('#grid').innerHTML=filtered.length?`<div class="cards">${filtered.map(card).join('')}</div>`:
     `<div class="empty">${icon(page==='saved'?'save':'book',38)}<h3>${empty}</h3>
     ${page==='browse'&&keyword&&mode!=='offline'?btn('Alert me about this search','new-alert','secondary'):''}
-    ${keyword||filters.kind||filters.college||applied.length?btn('Clear search and filters','reset'):btn(page==='saved'?'Browse books':'List a book',page==='saved'?'browse':'sell')}</div>`;
+    ${narrowed||applied.length?btn('Clear search and filters','reset'):btn(page==='saved'?'Browse books':'List a book',page==='saved'?'browse':'sell')}</div>`;
   hydrate($('#grid'));
 }
 function badge(b) {
   if(b.demo) return '<span class="condition demo-tag">Practice only</span>';
   return `<span class="condition c${conditions.indexOf(b.condition)}">${esc(b.condition)}</span>`;
+}
+function priceTag(b) {
+  return `<strong class="price-tag ${b.listingType||'sale'}">${priceLabel(b)}</strong>`;
 }
 function bookmark(b) {
   const on=saved.includes(b.id);
@@ -160,14 +162,14 @@ function bookmark(b) {
 function card(b) {
   return `<article class="card">
     <button class="detail" data-do="detail" data-id="${b.id}">
-      <span class="mat real">${imageFor(b)}
+      <span class="mat ${b.demo?'library':'real'}">${imageFor(b)}
       ${b.demo?'<span class="demo-stamp">DEMO</span>':''}
-      ${b.mine?'<span class="owner-label">Yours</span>':''}</span>
-      <span class="info">
-        <span class="row baseline"><strong class="title">${esc(b.title)}</strong><strong class="price">${priceLabel(b)}</strong></span>
+      ${b.mine?'<span class="owner-label">Yours</span>':''}
+      </span>
+      <span class="info">${b.status==='available'||b.demo?badge(b):statusChip(b.status==='completed'?'Handed over':'Reserved')}
+        <strong class="title">${esc(b.title)}</strong>
         <span class="author">${esc(b.author)} · ${esc(edition(b))}</span>
-        <span class="location">${icon('pin',15)}${esc(b.college)}</span>${tags(b)}
-        ${b.status==='completed'?'<span class="condition c2">Handed over</span>':b.status==='reserved'?'<span class="condition c2">Reserved</span>':badge(b)}
+        ${tags(b)}<span class="card-foot">${priceTag(b)}<span class="location">${icon('pin',13)}<span>${esc(b.college)}</span></span></span>
       </span>
     </button>${bookmark(b)}</article>`;
 }
@@ -210,28 +212,50 @@ function requestStatus(r) {
   if(r.status==='pending'&&!future(r)) return 'Expired';
   return {completed:'Handed over',accepted:'Pickup confirmed',pending:'Awaiting seller',declined:'Another request accepted'}[r.status];
 }
-function requestBlock(b,r) {
-  if(b.demo&&!sharedDemo) return `<div class="request"><strong>DEMO · Simulated pickup</strong>
-    <span>${esc(r.place)} · ${when(r)}</span><p>No meeting is scheduled. Reload to clear this practice request.</p>
+function meetingBox(b,r) {
+  return `<div class="meeting"><span>${icon('clock',17)}<strong>${when(r)}</strong></span>
+    <span>${icon('pin',17)}<span>${esc(r.place)} · ${esc(b.college)}</span></span></div>`;
+}
+function requestLabel(b,r) {
+  if(b.demo&&!sharedDemo) return 'DEMO · Simulated pickup';
+  return (b.demo?'DEMO · ':'')+(b.mine&&r.status==='pending'&&future(r)?'Pickup requested':requestStatus(r));
+}
+function statusChip(label,good) { return `<span class="status ${good?'good':''}">${esc(label)}</span>`; }
+// "named" leaves out the status when the card above already shows it.
+function requestBlock(b,r,named=false) {
+  const chip=named?'':statusChip(requestLabel(b,r),['accepted','completed'].includes(r.status));
+  if(b.demo&&!sharedDemo) return `<div class="request">${chip}${meetingBox(b,r)}
+    <p>No meeting is scheduled. Reload to clear this practice request.</p>
     ${btn('Clear practice request','clear-demo','text',`data-id="${b.id}"`)}</div>`;
-  const pending=r.status==='pending'&&future(r);
-  return `<div class="request">
-    <strong class="${r.status==='accepted'?'green':''}">${b.demo?'DEMO · ':''}${b.mine&&pending?'Pickup requested':requestStatus(r)}</strong>
-    <span class="location">${icon('pin',16)}${esc(r.place)} · ${esc(b.college)}</span>
-    <span class="location">${icon('clock',16)}${when(r)}</span>
-    ${b.demo?'<span>Practice only. No in-person meeting.</span>':''}
+  const pending=r.status==='pending'&&future(r),ids=`data-id="${b.id}" data-request="${r.id}"`;
+  const time=rescheduleBlock(b,r);
+  const small=[r.proposal?'':time,
+    !b.demo&&b.status!=='withdrawn'&&(r.status==='accepted'||(!b.mine&&pending))?btn(r.status==='accepted'?'Cancel pickup':'Cancel request','cancel','text',ids):'',
+    serverBook(b)&&r.status!=='declined'&&(!pending||b.mine)?btn('Report '+(b.mine?'buyer':'seller'),'report','text',ids):''].filter(Boolean);
+  return `<div class="request">${chip}${meetingBox(b,r)}
+    ${b.demo?'<p>Practice only. No in-person meeting.</p>':''}
     ${r.offered?offerTerms(b,r):''}
     ${b.mine?collegeBadge(r.collegeEmail,'Buyer')+reputation('Buyer',r.buyerRating):''}
     ${askedPrice(b,r)}
-    ${rescheduleBlock(b,r)}
+    ${r.proposal?time:''}
     ${handoverButton(b,r)}
+    ${b.mine&&pending?btn(b.demo?'Accept demo request':'Accept pickup','accept','primary',ids):''}
     ${chatButton(b,r)}
     ${ratingControl(b,r)}
     ${!b.demo&&!b.mine&&b.status==='available'&&!activeRequest(r)?'<p class="help">This copy is available to request again.</p>':''}
-    ${!b.demo&&b.status!=='withdrawn'&&(r.status==='accepted'||(!b.mine&&pending))?btn(r.status==='accepted'?'Cancel pickup':'Cancel request','cancel','text',`data-id="${b.id}" data-request="${r.id}"`):''}
-    ${b.mine&&pending?btn(b.demo?'Accept demo request':'Accept pickup','accept','primary',`data-id="${b.id}" data-request="${r.id}"`):''}
-    ${serverBook(b)&&r.status!=='declined'&&(!pending||b.mine)?btn('Report '+(b.mine?'buyer':'seller'),'report','text',`data-id="${b.id}" data-request="${r.id}"`):''}
+    ${small.length?`<div class="quiet">${small.join('')}</div>`:''}
   </div>`;
+}
+function offerCard(b) {
+  const single=!b.mine&&b.requests.length===1&&b.status!=='withdrawn',r=b.requests[0];
+  const label=single?requestLabel(b,r):(b.demo?'Demo · Practice only':b.status==='withdrawn'?'Withdrawn by seller':b.status==='completed'?'Handed over':b.status==='reserved'?'Reserved':'Available');
+  const info=`<span class="offer-info">${statusChip(label,single?['accepted','completed'].includes(r.status):['available','completed'].includes(b.status)&&!b.demo)}
+    <strong class="title">${esc(b.title)}</strong><strong class="price">${priceLabel(b)}</strong></span>`;
+  return `<article class="offer">
+    ${b.status==='withdrawn'?`<div class="offer-head">${info}</div>`:
+      `<button class="offer-head" data-do="detail" data-id="${b.id}">${imageFor(b)}${info}${icon('right')}</button>`}
+    ${hiddenNote(b)}${b.requests.length?b.requests.map(r=>requestBlock(b,r,single)).join(''):'<p class="help">No pickup requests yet.</p>'}
+  </article>`;
 }
 function activity() {
   const priority=b=>needsReply(b)?2:b.requests.length?1:0;
@@ -239,61 +263,63 @@ function activity() {
   const buying=books.filter(b=>!b.mine&&b.requests.length);
   const dashboard=tab==='selling'?sellerOverview(selling):null;
   const offers=dashboard?dashboard.items:buying;
+  const buried=offers.length>3; // Keep the totals in reach above a long list.
   return `<section class="activity">
-    <div class="toolbar"><h1>My activity</h1>${btn(icon('refresh',17)+' Refresh','refresh','secondary')}</div>
+    <div class="heading"><h1>My activity</h1>${btn(icon('refresh'),'refresh','circle','aria-label="Refresh"')}</div>
     ${accountInfo?.blocked?'<p class="warning">This account is blocked after a review. You can still cancel pickups or delete the account.</p>':''}
-    ${impactSummary()}
-    <div class="tabs">${[['selling','Selling',selling],['buying','Buying',buying]].map(([id,name,items])=>btn(name+' ('+items.length+')',id,tab===id?'selected':'')).join('')}</div>
-    ${dashboard?.html||''}
+    <div class="tabs">${[['selling','Selling',selling],['buying','Buying',buying]].map(([id,name,items])=>btn(name+' ('+items.length+')',id,tab===id?'selected':'',`aria-pressed="${tab===id}"`)).join('')}</div>
+    ${dashboard?.html||''}${buried?impactSummary():''}
     ${dashboard&&selling.length&&!offers.length?`<div class="empty"><h3>No listings in this view</h3>
-      ${btn('Show all listings','seller-filter','secondary','data-filter="all"')}</div>`:offers.length?offers.map(b=>`<article class="offer">
-      ${b.status==='withdrawn'?`<div class="offer-head"><span><span class="eyebrow">Withdrawn by seller</span>
-        <strong>${esc(b.title)} · ${priceLabel(b)}</strong><span>${esc(b.college)}</span></span></div>`:`<button class="offer-head" data-do="detail" data-id="${b.id}">${imageFor(b)}
-        <span><span class="eyebrow">${b.demo?'Demo · Practice only':b.status==='completed'?'Handed over':b.status==='reserved'?'Reserved':'Available'}</span>
-        <strong>${esc(b.title)} · ${priceLabel(b)}</strong><span>${esc(b.college)}</span></span>${icon('right')}</button>`}
-      ${hiddenNote(b)}${b.requests.length?b.requests.map(r=>requestBlock(b,r)).join(''):'<p>No pickup requests yet.</p>'}
-    </article>`).join(''):`<div class="empty">${icon('bag',38)}
+      ${btn('Show all listings','seller-filter','secondary','data-filter="all"')}</div>`:offers.length?offers.map(offerCard).join(''):`<div class="empty">${icon('bag',38)}
       <h3>${tab==='selling'?'No books listed yet':'No pickup requests yet'}</h3>
       ${tab==='selling'?btn('List a book','sell'):btn('Browse books','browse')}</div>`}
-    <p class="muted">Updates every 15 seconds while this page is active. ${mode==='aws'?'Sign in with the same account to return.':'Keep this browser’s data to retain access.'}</p>
+    ${buried?'':impactSummary()}
+    <p class="help">Updates every 15 seconds while this page is active. ${mode==='aws'?'Sign in with the same account to return.':'Keep this browser’s data to retain access.'}</p>
     </section>`;
+}
+const zoomMark=()=>`<span class="circle zoom-mark">${icon('zoom')}</span>`;
+function buyBar(b,button) {
+  return `<strong class="price">${priceLabel(b)}${b.demo?'<small>Sample price</small>':''}</strong>${button}`;
+}
+function facts(b) {
+  return `<div class="facts">${badge(b)}<span class="location">${icon('pin',17)}<span>${esc(b.college)}</span></span></div>`;
 }
 function detail(b,i=0) {
   active=b;
   if(b.demo) {
+    const asked=b.requests.some(r=>future(r));
     modal('Demo book',`<div class="details"><div class="gallery">
       <div class="frame">${imageFor(b)}</div>
-      <p class="caption"><a href="${esc(b.source)}" target="_blank" rel="noreferrer">Open Textbook Library ↗</a></p>
     </div><div class="description">
-      <div class="row">${badge(b)}${bookmark(b)}</div>
-      <h2>${esc(b.title)}</h2><p>${esc(b.author)} · ${esc(b.branch)}</p>
-      <h3 class="price">${priceLabel(b)} · Sample price</h3>
+      <h2>${esc(b.title)}</h2><p class="author">${esc(b.author)} · ${esc(b.branch)}</p>
+      ${facts(b)}
       <p class="note">No physical copy is for sale. ${sharedDemo?'Only the buyer and demo seller can see a request. No meeting will take place.':'Practice stays on this page until reload or sign-out.'}</p>
       ${b.requests.map(r=>requestBlock(b,r)).join('')}
-      ${b.mine?'<p>Your demo listing. Use another account to request it.</p>':
-        b.requests.some(r=>future(r))?'':btn(mode==='aws'&&!token?'Sign in to try pickup':'Try demo pickup','request','primary full')}
-      <p class="caption">${esc(b.credits)}</p>
-    </div></div>`,'wide');
+      ${b.mine?'<p>Your demo listing. Use another account to request it.</p>':''}
+      <p class="help"><a href="${esc(b.source)}" target="_blank" rel="noreferrer">Open Textbook Library ↗</a> ${esc(b.credits)}</p>
+    </div></div>`,'wide screen book','',{lead:'left',action:bookmark(b),
+      foot:buyBar(b,b.mine||asked?btn('View my activity',b.mine?'selling':'buying','secondary'):btn(mode==='aws'&&!token?'Sign in to try pickup':'Try demo pickup','request'))});
     return;
   }
   const canBuy=!b.mine&&!b.hidden&&b.status==='available'&&!b.requests.some(activeRequest);
+  const sale=(b.listingType||'sale')==='sale';
   modal('Book details',`<div class="details">
-    <div class="gallery"><button class="frame" data-do="zoom" data-n="${i}" aria-label="Enlarge photo">${imageFor(b,i)}${icon('zoom')}</button>
-    <div class="thumbs">${b.photos.map((_,n)=>`<button class="${i===n?'chosen':''}" data-do="photo" data-n="${n}" aria-label="${views[n][0]}">${imageFor(b,n)}</button>`).join('')}</div>
-      <p class="caption">${i+1} of 4 · ${views[i][0]}</p>
+    <div class="gallery"><button class="frame " data-do="zoom" data-n="${i}" aria-label="Enlarge photo">${imageFor(b,i)}${zoomMark()}</button>
+    <div class="thumbs">${b.photos.map((_,n)=>`<button class="${i===n?'chosen':''}" data-do="photo" data-n="${n}" aria-label="${views[n][0]}"><span class="shot">${imageFor(b,n)}</span><small>${shortViews[n]}</small></button>`).join('')}</div>
     </div><div class="description">
-    <div class="row">${badge(b)}${bookmark(b)}</div>
-    <h2>${esc(b.title)}</h2><p>${esc(b.author)} · ${esc(edition(b))}</p>
-    <h3 class="price">${priceLabel(b)}</h3><p class="location">${icon('pin',17)}${esc(b.college)}</p>
+    <h2>${esc(b.title)}</h2><p class="author">${esc(b.author)} · ${esc(edition(b))}</p>
+    ${facts(b)}
     ${tags(b)}${collegeBadge(b.collegeEmail,'Seller')}${reputation('Seller',b.sellerRating)}${hiddenNote(b)}
     ${b.requests.some(r=>r.offered)?'':offerTerms(b)}
     ${setList(b)}
-    ${b.notes?`<h4>Seller’s notes</h4><p class="notes">${esc(b.notes)}</p>`:''}
+    ${b.notes?`<div class="seller-notes"><h4>Seller’s notes</h4><p class="notes">${esc(b.notes)}</p></div>`:''}
     ${b.requests.map(r=>requestBlock(b,r)).join('')}
-    ${canBuy?`${btn('Request campus pickup','request','primary full')}${!b.listingType||b.listingType==='sale'?'<p class="caption">Inspect the book and pay in person.</p>':''}`:
-      b.mine?btn('View my listings','selling','secondary full')+(mode!=='aws'?'':b.status==='reserved'?'<p class="caption">Cancel the confirmed pickup before withdrawing this listing.</p>':btn('Withdraw listing','withdraw','text full')):!b.requests.length?(b.status==='completed'?'<h4>Handed over</h4>':'<h4>Reserved</h4>'):''}
+    ${canBuy&&sale?`<p class="advice">${icon('check',15)}<span>Inspect the book and pay in person.</span></p>`:''}
+    ${!b.mine||mode!=='aws'?'':b.status==='reserved'?'<p class="help">Cancel the confirmed pickup before withdrawing this listing.</p>':b.status!=='withdrawn'?btn('Withdraw listing','withdraw','text'):''}
     ${listingTools(b)}
-    </div></div>`,'wide');
+    </div></div>`,'wide screen book','',{lead:'left',action:bookmark(b),
+      foot:buyBar(b,canBuy?btn('Request campus pickup','request'):b.mine?btn('View my listings','selling','secondary'):
+        b.requests.length?btn('View my activity','buying','secondary'):`<strong class="taken">${b.status==='completed'?'Handed over':'Reserved'}</strong>`)});
 }
 function requestForm() {
   modal(active.demo?'Simulate pickup':'Request campus pickup',`<h3>${esc(active.title)} · ${priceLabel(active)}</h3>
@@ -416,7 +442,7 @@ document.addEventListener('submit',async e=>{
       case 'account': await accountForm(form.dataset.step,data); break;
       case 'filters':
         Object.assign(filters,data); panel.close(); grid(); break;
-      case 'search': $('.market').scrollIntoView({behavior:'smooth'}); break;
+      case 'search': document.activeElement?.blur(); break; // Results update while typing.
       case 'wishlist': await saveAlert({...data,action:'add',maximum:Number(data.maximum)}); break;
       case 'chat': await syncChat(form,data.message); break;
       case 'rating':
@@ -487,7 +513,7 @@ document.addEventListener('click',async e=>{
   const {do:action,id,n,request}=button.dataset;
   const b=id?books.find(b=>b.id===id):active;
   try {
-    if(mode==='aws'&&!token&&['sell','request','activity','accept','confirm','cancel','cancel-confirm','publish','withdraw','edit','report','reschedule'].includes(action)) return gate();
+    if(mode==='aws'&&!token&&['sell','request','activity','accept','confirm','cancel','cancel-confirm','publish','withdraw','edit','report','reschedule','chats'].includes(action)) return gate();
     switch(action) {
       case 'login': case 'signup': case 'forgot': gate(action); break;
       case 'resend': await accountForm('resend',{email:$('#account [name=email]').value}); break;
@@ -498,7 +524,9 @@ document.addEventListener('click',async e=>{
         }
         break;
       case 'close': closePanel(); break;
-      case 'browse': case 'saved': case 'activity': await navigate(action); break;
+      case 'browse': case 'saved': case 'activity':
+        if(action==='activity'&&!books.some(b=>b.mine)&&books.some(b=>b.requests.length)) tab='buying';
+        await navigate(action); break;
       case 'selling': case 'buying': tab=action; await navigate('activity'); break;
       case 'seller-filter':
         sellerFilter=button.dataset.filter;
@@ -515,8 +543,13 @@ document.addEventListener('click',async e=>{
       case 'refresh': await refresh(); tell('Activity updated'); break;
       case 'profile': profile(); break;
       case 'switch': switchProfile(); break;
-      case 'leave': sessionStorage.removeItem('bookloop-token'); location.reload(); break;
+      case 'leave': sessionStorage.removeItem('bookloop-token'); sessionStorage.removeItem('bookloop-view:'+identity()); location.reload(); break;
       case 'filters': showFilters(); break;
+      case 'offer':
+        filters.listingType=button.dataset.offer;
+        grid();
+        $('#offers [aria-pressed=true]')?.focus({preventScroll:true});
+        break;
       case 'reset': filters=defaults(); panel.close(); render(); break;
       case 'detail': case 'photo': detail(b,Number(n)||0); break;
       case 'zoom':
@@ -560,7 +593,7 @@ document.addEventListener('click',async e=>{
         }
         await transact(button,()=>acceptRequest(active,request),'Pickup confirmed',
         'This copy is reserved. You and the buyer can find the meeting details in My activity.','selling'); break;
-      default: if(!await extraAction(action,button,b,request)) await sellAction(action,button,Number(n));
+      default: if(!homeAction(action,button)&&!await extraAction(action,button,b,request)) await sellAction(action,button,Number(n));
     }
   } catch(error){warn(error);}
 });
