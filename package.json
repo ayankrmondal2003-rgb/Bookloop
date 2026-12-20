@@ -1,0 +1,12 @@
+{
+  "dependencies": {
+    "@zxing/library": "^0.21.3",
+    "esbuild": "^0.25.12",
+    "qrcode-generator": "^1.4.4"
+  },
+  "name": "bookloop",
+  "private": true,
+  "scripts": {
+    "build": "esbuild scanner.js --bundle --minify --global-name=BookCodes --outfile=web/codes.js"
+  }
+}

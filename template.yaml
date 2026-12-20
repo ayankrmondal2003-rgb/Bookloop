@@ -1,0 +1,209 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: BookLoop public Sydney release - new empty stack only
+Resources:
+  Accounts:
+    Type: AWS::Cognito::UserPool
+    Properties:
+      UserPoolTier: LITE
+      UsernameAttributes: [email]
+      UsernameConfiguration: {CaseSensitive: false}
+      AutoVerifiedAttributes: [email]
+      AdminCreateUserConfig: {AllowAdminCreateUserOnly: false}
+      AccountRecoverySetting:
+        RecoveryMechanisms:
+          - Name: verified_email
+            Priority: 1
+      Policies:
+        PasswordPolicy:
+          MinimumLength: 12
+          RequireLowercase: true
+          RequireUppercase: true
+          RequireNumbers: true
+          RequireSymbols: true
+  BrowserClient:
+    Type: AWS::Cognito::UserPoolClient
+    Properties:
+      UserPoolId: !Ref Accounts
+      GenerateSecret: false
+      ExplicitAuthFlows: [ALLOW_USER_PASSWORD_AUTH, ALLOW_REFRESH_TOKEN_AUTH]
+      PreventUserExistenceErrors: ENABLED
+      IdTokenValidity: 30
+      AccessTokenValidity: 30
+      RefreshTokenValidity: 1
+      TokenValidityUnits: {AccessToken: minutes, IdToken: minutes, RefreshToken: days}
+  Limits:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions: [{AttributeName: id, AttributeType: S}]
+      KeySchema: [{AttributeName: id, KeyType: HASH}]
+      TimeToLiveSpecification: {AttributeName: expires, Enabled: true}
+  Catalog:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: id
+          AttributeType: S
+      KeySchema:
+        - AttributeName: id
+          KeyType: HASH
+      SSESpecification:
+        SSEEnabled: true
+
+  Photos:
+    Type: AWS::S3::Bucket
+    Properties:
+      OwnershipControls:
+        Rules:
+          - ObjectOwnership: BucketOwnerEnforced
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        IgnorePublicAcls: true
+        BlockPublicPolicy: true
+        RestrictPublicBuckets: true
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: AES256
+
+  PhotosRequireTLS:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref Photos
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Sid: DenyInsecureTransport
+            Effect: Deny
+            Principal: '*'
+            Action: s3:*
+            Resource:
+              - !GetAtt Photos.Arn
+              - !Sub '${Photos.Arn}/*'
+            Condition:
+              Bool:
+                aws:SecureTransport: 'false'
+
+  AppLogs:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub '/bookloop/${AWS::StackName}'
+      RetentionInDays: 7
+
+  AppRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: lambda.amazonaws.com
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: BookLoopResources
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Sid: RateLimits
+                Effect: Allow
+                Action: dynamodb:UpdateItem
+                Resource: !GetAtt Limits.Arn
+              - Sid: Catalog
+                Effect: Allow
+                Action:
+                  - dynamodb:GetItem
+                  - dynamodb:PutItem
+                  - dynamodb:Scan
+                Resource: !GetAtt Catalog.Arn
+              - Sid: PhotosAndUploadRollback
+                Effect: Allow
+                Action:
+                  - s3:GetObject
+                  - s3:PutObject
+                  - s3:DeleteObject
+                Resource: !Sub '${Photos.Arn}/photos/*'
+              - Sid: Logs
+                Effect: Allow
+                Action:
+                  - logs:CreateLogStream
+                  - logs:PutLogEvents
+                Resource: !GetAtt AppLogs.Arn
+
+  Gateway:
+    Type: AWS::Serverless::HttpApi
+    Properties:
+      Auth:
+        Authorizers:
+          AccountsJWT:
+            IdentitySource: '$request.header.Authorization'
+            JwtConfiguration:
+              issuer: !Sub 'https://cognito-idp.${AWS::Region}.amazonaws.com/${Accounts}'
+              audience:
+                - !Ref BrowserClient
+      StageName: '$default'
+      DefaultRouteSettings:
+        ThrottlingBurstLimit: 40
+        ThrottlingRateLimit: 20
+
+  BookLoop:
+    Type: AWS::Serverless::Function
+    Metadata:
+      BuildMethod: makefile
+    Properties:
+      CodeUri: .
+      Handler: app.handler
+      Runtime: python3.12
+      Architectures:
+        - x86_64
+      MemorySize: 768
+      Timeout: 25
+      Role: !GetAtt AppRole.Arn
+      LoggingConfig:
+        LogGroup: !Ref AppLogs
+      Environment:
+        Variables:
+          TABLE_NAME: !Ref Catalog
+          BUCKET_NAME: !Ref Photos
+          CLIENT_ID: !Ref BrowserClient
+          ISSUER: !Sub 'https://cognito-idp.${AWS::Region}.amazonaws.com/${Accounts}'
+          LIMITS_TABLE: !Ref Limits
+      Events:
+        Home:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref Gateway
+            Method: GET
+            Path: /
+        Read:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref Gateway
+            Method: GET
+            Path: /{proxy+}
+        Private:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref Gateway
+            Method: GET
+            Path: /api/me
+            Auth: {Authorizer: AccountsJWT}
+        Write:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref Gateway
+            Auth: {Authorizer: AccountsJWT}
+            Method: POST
+            Path: /api/{proxy+}
+
+Outputs:
+  AppUrl:
+    Description: Public catalog. Verified accounts required for writes.
+    Value: !Sub 'https://${Gateway}.execute-api.${AWS::Region}.${AWS::URLSuffix}/'
+  PhotoBucket:
+    Description: Private photo store to review and empty before stack deletion.
+    Value: !Ref Photos
+  CatalogTable:
+    Value: !Ref Catalog
