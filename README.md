@@ -2,7 +2,7 @@
 
 **A campus marketplace that gives used textbooks a second semester.** Built for AWS Winter Hacks.
 
-[Open the live app](https://1ivlqtpu90.execute-api.ap-southeast-2.amazonaws.com/) · [Architecture](#architecture) · [System flow](#system-flow) · [Run locally](#try-both-sides-locally) · [Credits](CREDITS.md)
+[Open the live app](https://1ivlqtpu90.execute-api.ap-southeast-2.amazonaws.com/) · [Desktop screenshots](#desktop-walkthrough) · [Mobile screenshots](#mobile-walkthrough) · [Architecture](#architecture) · [System flow](#system-flow) · [Run locally](#try-both-sides-locally) · [Credits](CREDITS.md)
 
 ![BookLoop front page with a library scene, campus figures and a featured book](docs/home.webp)
 
@@ -10,6 +10,8 @@
 
 1. [The problem](#the-problem)
 2. [What BookLoop does](#what-bookloop-does)
+   - [Desktop walkthrough](#desktop-walkthrough)
+   - [Mobile walkthrough](#mobile-walkthrough)
 3. [Architecture](#architecture)
 4. [System flow](#system-flow)
 5. [Data model](#data-model)
@@ -39,6 +41,25 @@ The front page changes with the person using it.
 | **Moderator** | Reported listings and people | Review reports, hide or restore listings |
 
 Every signed-in student can buy and sell, and can switch between the **Buying** and **Selling** views.
+
+### Desktop walkthrough
+
+On the [live site](https://1ivlqtpu90.execute-api.ap-southeast-2.amazonaws.com/), choose **Demo campus** to explore the engineering catalogue. These practice books have sample prices and simulated pickups. Select a screenshot to see it at full size.
+
+| Campus overview in light mode | Engineering catalogue in dark mode |
+| --- | --- |
+| [![Campus dashboard with a subject breakdown, asking-price chart and guides for buyers and sellers](docs/campus-overview.jpg)](docs/campus-overview.jpg) | [![Demo campus showing engineering textbook covers, authors, subjects and sample prices](docs/engineering-catalogue.jpg)](docs/engineering-catalogue.jpg) |
+| **Filter by course, semester or budget** | **Inspect a book before requesting pickup** |
+| [![Book filters with a maximum price of ₹300 and options for condition, offer type, course and semester](docs/book-filters.jpg)](docs/book-filters.jpg) | [![Aerospace Structures with a ₹150 sample price, practice notice and Open Textbook Library credit](docs/book-details.jpg)](docs/book-details.jpg) |
+
+### Mobile walkthrough
+
+Follow one copy of *Engineering Signals* through the local demo. Select any screenshot to see it at full size.
+
+| 1. Set a price | 2. Request a pickup | 3. Agree on a meeting point |
+| :--- | :--- | :--- |
+| [![Seller form suggesting ₹440 for a book in good condition that costs ₹800 new](docs/price-guide.png)](docs/price-guide.png) | [![Buyer requesting Engineering Signals at the library entrance at 1 pm](docs/pickup-request.png)](docs/pickup-request.png) | [![Buyer and seller agreeing in the pickup chat to meet by the front steps](docs/pickup-chat.png)](docs/pickup-chat.png) |
+| The seller notes the highlighting and accepts the ₹440 suggestion. | The buyer chooses a public place and a daytime slot. | The two students confirm the exact spot without exchanging phone numbers. |
 
 ## Architecture
 
