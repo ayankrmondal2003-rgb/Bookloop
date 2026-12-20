@@ -100,10 +100,21 @@ function showDetails() {
     </form>`,'seller','return');
   updateListingType();
 }
+// Mirrors the server check. Valid ISBNs are removed before looking for phone numbers.
+function hasContact(value,handles) {
+  const text=value.normalize('NFKC').replace(/(?<![\d+])(isbn(?:-1[03])?[\s:]*)?((?:97[89][\s-]?)?(?:\d[\s-]?){9}[\dX])(?!\d)/gi,(all,label,digits)=>{
+    const n=digits.replace(/[\s-]/g,'');
+    if(n.length!==13&&!label) return all;
+    try { isbnNumber(n); return ' x '; } catch { return all; }
+  });
+  return /@|(?:https?:\/\/|www\.|wa\.me\/|t\.me\/|mailto:|tel:)|(?:\d[\s.()+-]*){9,}/i.test(text)
+    ||(handles&&/\b(?:insta(?:gram)?|telegram|whats\s?app|snapchat|discord)\b\s*(?:id|handle|username|number)?\s*(?:[:=]|\bis\b)\s*\S/i.test(text));
+}
+const overpriced=(price,newPrice)=>Number(newPrice)>0&&Number(price)>Number(newPrice);
 function reviewForm(fields) {
   const clean=Object.fromEntries(Object.entries(fields).map(([k,v])=>[k,v.trim()]));
   if(['title','author','college','edition','condition'].some(k=>!clean[k])) throw new Error('Fill in all required details.');
-  if(Object.entries(clean).some(([k,v])=>k!=='price'&&/@|(?:https?:\/\/|www\.|wa\.me\/|t\.me\/|mailto:|tel:)|(?:\d[\s.()+-]*){9,}/i.test(v.normalize('NFKC'))))
+  if(Object.entries(clean).some(([k,v])=>k!=='price'&&hasContact(v,!['title','author'].includes(k))))
     throw new Error('Remove phone numbers, email addresses, handles and links.');
   if(clean.listingType==='exchange'&&!clean.wanted) throw new Error('Enter the book you want in return.');
   clean.price=Number(clean.price||0);
@@ -116,6 +127,7 @@ function reviewForm(fields) {
     ${offerTerms(clean)}
     <p>${esc(clean.author)} · ${esc(edition(clean))}</p><p class="location">${icon('pin',17)}${esc(clean.college)}</p>
     ${clean.newPrice?`<p>New-copy price · ${money(clean.newPrice)}</p>`: ''}
+    ${overpriced(clean.price,clean.newPrice)?'<p class="warning">Your asking price is higher than the new-copy price. Check both amounts before publishing.</p>':''}
     ${badge(clean)}<p class="notes">${esc(clean.notes)}</p>
     <div class="row">${btn(icon('camera',17)+' Edit photos','return','text') }${btn(icon('edit',17)+' Edit details','details','text')}</div>
     <div class="note">${mode==='aws'?'Anyone can see and copy your photos and listing. Keep personal details out.':'This copy stays on the local server.'} Confirm the photos and description accurately show the book’s condition.</div>
@@ -212,7 +224,8 @@ function priceHint() {
     ?`Based on asking prices from ${estimate.count} similar completed listings, adjusted for condition. Final payments are unknown.`
     :`Too few comparable copies. Condition guide uses ${percent}% of ${money(amount)}, rounded to whole rupees.`;
   hint.innerHTML=`<span>Suggested price <strong>${money(price)}</strong><br>${basis}</span>
-    ${btn('Use '+money(price),'use-price','secondary',`data-n="${price}"`)}`;
+    ${btn('Use '+money(price),'use-price','secondary',`data-n="${price}"`)}
+    ${overpriced(form.elements.price.value,amount)?'<p class="warning">Your asking price is higher than the new-copy price.</p>':''}`;
 }
 
 function updateListingType() {

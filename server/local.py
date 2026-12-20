@@ -36,10 +36,15 @@ class Handler(BaseHTTPRequestHandler):
         pass
 
 
+class Server(ThreadingHTTPServer):
+    # Browsers open several connections at once. The default queue of 5 can refuse some.
+    request_queue_size = 64
+
+
 if __name__ == "__main__":
     default = Path(__file__).resolve().parents[1] / ".local"
     db = LocalStore(os.environ.get("BOOKLOOP_DATA", default))
-    with ThreadingHTTPServer(("127.0.0.1", int(os.environ.get("PORT", "8000"))), Handler) as http:
+    with Server(("127.0.0.1", int(os.environ.get("PORT", "8000"))), Handler) as http:
         http.store = db
         print(f"Local BookLoop demo at http://127.0.0.1:{http.server_port}", flush=True)
         try:

@@ -106,6 +106,9 @@ async function acceptRequest(book,id) {
   if(book.demo && sharedDemo) return send(`/api/demo/${book.id}/requests/${id}/accept`,{});
   return send(`/api/books/${book.id}/requests/${id}/accept`,{});
 }
+async function cancelRequest(book,id) {
+  return send(`/api/books/${book.id}/requests/${id}/cancel`,{});
+}
 function today(offset=0) {
   return new Date(Date.now()+19800000+offset*86400000).toISOString().slice(0,10);
 }

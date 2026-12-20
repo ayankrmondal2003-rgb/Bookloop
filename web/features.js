@@ -20,8 +20,24 @@ function isbnPanel() {
     </div></details>`;
 }
 
+// The scanner is the largest file, so fetch it only when someone needs a code.
+let codesReady;
+function loadCodes() {
+  return codesReady??=new Promise((resolve,reject)=>{
+    const script=document.createElement('script');
+    script.src='codes.js';
+    script.onload=()=>resolve();
+    script.onerror=()=>{
+      codesReady=undefined; script.remove();
+      reject(new Error('Could not load the scanner. Check the connection or type the code.'));
+    };
+    document.head.append(script);
+  });
+}
+
 async function decodePhoto(blob,isbn) {
   if(blob.size>16*1024*1024) throw new Error('Choose an image under 16 MB.');
+  await loadCodes();
   let image;
   try {
     image=await createImageBitmap(blob);
@@ -133,7 +149,7 @@ async function lookupISBN(button) {
 }
 
 function handoverButton(b,r) {
-  if(r.status!=='accepted'||b.sample||(b.demo&&!sharedDemo)||mode==='offline') return '';
+  if(r.status!=='accepted'||b.sample||(b.demo&&!sharedDemo)||mode==='offline'||b.status==='withdrawn') return '';
   const label=b.mine?'Verify pickup':'Show pickup QR';
   return btn((b.demo?'Demo · ':'')+label,'handover','secondary',`data-id="${b.id}" data-request="${r.id}"`);
 }
@@ -155,13 +171,16 @@ async function openTransfer(book,rid,button) {
   }
   busy=button.disabled=true;
   try {
+    // The typed code still works if the QR generator cannot load.
+    const generator=loadCodes().then(()=>true,()=>false);
     const result=await send(transferPath(book,rid)+'/code',{});
+    const drawable=await generator;
     modal('Pickup QR',intro+`<div class="ticket">
-      <canvas id="qr" aria-label="Pickup QR code"></canvas>
+      ${drawable?'<canvas id="qr" aria-label="Pickup QR code"></canvas>':'<p>The QR image could not load. Read this code to the seller.</p>'}
       <strong>${esc(result.code.match(/.{4}/g).join(' '))}</strong>
       <p>Show only to the seller at handover. Valid for 10 minutes. Opening a new code replaces this one.</p>
       ${btn('Done','close','secondary full')}</div>`);
-    BookCodes.draw($('#qr'),result.code);
+    if(drawable) BookCodes.draw($('#qr'),result.code);
   } finally { busy=button.disabled=false; }
 }
 
@@ -298,7 +317,7 @@ function reputation(role,score) {
   return score?`<span class="reputation">${role} &middot; &#9733; ${score.average.toFixed(1)} / 5 (${score.count} ${score.count===1?'rating':'ratings'})</span>`:'';
 }
 function ratingControl(book,req) {
-  if(book.demo||book.sample||mode==='offline'||req.status!=='completed') return '';
+  if(book.demo||book.sample||mode==='offline'||book.status==='withdrawn'||req.status!=='completed') return '';
   const role=book.mine?'buyer':'seller';
   if(req.myRating) return `<span class="reputation">You rated the ${role} &#9733; ${req.myRating} / 5</span>`;
   return btn('Rate '+role,'rate','secondary',`data-id="${book.id}" data-request="${req.id}"`);
@@ -384,7 +403,7 @@ async function viewAlert(id) {
 }
 
 function chatButton(b,r) {
-  if(b.demo||b.sample||mode==='offline') return '';
+  if(b.demo||b.sample||mode==='offline'||b.status==='withdrawn') return '';
   if(!r.messageCount&&r.status!=='accepted'&&!(r.status==='pending'&&future(r))) return '';
   const label=b.mine?'Chat with buyer':'Chat with seller';
   return btn(label+(r.unread?' ('+r.unread+' new)':''),'chat','secondary',

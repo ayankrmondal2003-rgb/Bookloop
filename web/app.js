@@ -94,7 +94,7 @@ function header() {
   </div>`;
   $('#footer').innerHTML=`<span>${icon('book',17)} BookLoop · Winter Book Swap</span><span>${modeName()} · ${mode==='aws'||demoCatalog.length?'Campus pickup only':'Local pickup practice'}</span>`;
 }
-function campuses(includeDemo=true){return [...new Set(books.filter(b=>includeDemo||!b.demo).map(b=>b.college))].sort();}
+function campuses(includeDemo=true){return [...new Set(books.filter(b=>b.status!=='withdrawn'&&(includeDemo||!b.demo)).map(b=>b.college))].sort();}
 function banner() {
   return `<section class="hero">
     <img class="scene" src="art/hero.svg" alt="">
@@ -129,7 +129,7 @@ function render() {
 }
 function grid() {
   const keyword=filters.q.trim(),terms=searchWords(keyword);
-  let filtered=books.filter(b=>(page==='saved'?saved.includes(b.id):b.status==='available')
+  let filtered=books.filter(b=>(page==='saved'?saved.includes(b.id)&&b.status!=='withdrawn':b.status==='available')
     &&(!filters.listingType||(b.listingType||'sale')===filters.listingType)
     &&(!filters.kind||(filters.kind==='demo')===!!b.demo)
     &&matchesBook(b,terms)
@@ -199,7 +199,10 @@ async function navigate(to) {
     }
   } catch(e) { if(e.code===401) location.reload(); else warn(e); }
 }
+// A request blocks another one only while it can still lead to a pickup.
+function activeRequest(r) { return ['accepted','completed'].includes(r.status)||(r.status==='pending'&&future(r)); }
 function requestStatus(r) {
+  if(r.status==='cancelled') return 'Cancelled by '+(r.cancelledBy||'seller');
   if(r.status==='pending'&&!future(r)) return 'Expired';
   return {completed:'Handed over',accepted:'Pickup confirmed',pending:'Awaiting seller',declined:'Another request accepted'}[r.status];
 }
@@ -218,6 +221,8 @@ function requestBlock(b,r) {
     ${handoverButton(b,r)}
     ${chatButton(b,r)}
     ${ratingControl(b,r)}
+    ${!b.demo&&!b.mine&&b.status==='available'&&!activeRequest(r)?'<p class="help">This copy is available to request again.</p>':''}
+    ${!b.demo&&b.status!=='withdrawn'&&(r.status==='accepted'||(!b.mine&&pending))?btn(r.status==='accepted'?'Cancel pickup':'Cancel request','cancel','text',`data-id="${b.id}" data-request="${r.id}"`):''}
     ${b.mine&&pending?btn(b.demo?'Accept demo request':'Accept pickup','accept','primary',`data-id="${b.id}" data-request="${r.id}"`):''}
   </div>`;
 }
@@ -234,9 +239,10 @@ function activity() {
     ${dashboard?.html||''}
     ${dashboard&&selling.length&&!offers.length?`<div class="empty"><h3>No listings in this view</h3>
       ${btn('Show all listings','seller-filter','secondary','data-filter="all"')}</div>`:offers.length?offers.map(b=>`<article class="offer">
-      <button class="offer-head" data-do="detail" data-id="${b.id}">${imageFor(b)}
+      ${b.status==='withdrawn'?`<div class="offer-head"><span><span class="eyebrow">Withdrawn by seller</span>
+        <strong>${esc(b.title)} · ${priceLabel(b)}</strong><span>${esc(b.college)}</span></span></div>`:`<button class="offer-head" data-do="detail" data-id="${b.id}">${imageFor(b)}
         <span><span class="eyebrow">${b.demo?'Demo · Practice only':b.status==='completed'?'Handed over':b.status==='reserved'?'Reserved':'Available'}</span>
-        <strong>${esc(b.title)} · ${priceLabel(b)}</strong><span>${esc(b.college)}</span></span>${icon('right')}</button>
+        <strong>${esc(b.title)} · ${priceLabel(b)}</strong><span>${esc(b.college)}</span></span>${icon('right')}</button>`}
       ${b.requests.length?b.requests.map(r=>requestBlock(b,r)).join(''):'<p>No pickup requests yet.</p>'}
     </article>`).join(''):`<div class="empty">${icon('bag',38)}
       <h3>${tab==='selling'?'No books listed yet':'No pickup requests yet'}</h3>
@@ -262,7 +268,7 @@ function detail(b,i=0) {
     </div></div>`,'wide');
     return;
   }
-  const canBuy=!b.mine&&b.status==='available'&&!b.requests.length;
+  const canBuy=!b.mine&&b.status==='available'&&!b.requests.some(activeRequest);
   modal('Book details',`<div class="details">
     <div class="gallery"><button class="frame" data-do="zoom" data-n="${i}" aria-label="Enlarge photo">${imageFor(b,i)}${icon('zoom')}</button>
     <div class="thumbs">${b.photos.map((_,n)=>`<button class="${i===n?'chosen':''}" data-do="photo" data-n="${n}" aria-label="${views[n][0]}">${imageFor(b,n)}</button>`).join('')}</div>
@@ -276,7 +282,7 @@ function detail(b,i=0) {
     ${b.notes?`<h4>Seller’s notes</h4><p class="notes">${esc(b.notes)}</p>`:''}
     ${b.requests.map(r=>requestBlock(b,r)).join('')}
     ${canBuy?`${btn('Request campus pickup','request','primary full')}${!b.listingType||b.listingType==='sale'?'<p class="caption">Inspect the book and pay in person.</p>':''}`:
-      b.mine?btn('View my listings','selling','secondary full')+(mode==='aws'?btn('Withdraw listing','withdraw','text full'):''):!b.requests.length?(b.status==='completed'?'<h4>Handed over</h4>':'<h4>Reserved</h4>'):''}
+      b.mine?btn('View my listings','selling','secondary full')+(mode!=='aws'?'':b.status==='reserved'?'<p class="caption">Cancel the confirmed pickup before withdrawing this listing.</p>':btn('Withdraw listing','withdraw','text full')):!b.requests.length?(b.status==='completed'?'<h4>Handed over</h4>':'<h4>Reserved</h4>'):''}
     </div></div>`,'wide');
 }
 function requestForm() {
@@ -299,6 +305,15 @@ function confirmAccept(b,r) {
     <p>${esc(r.place)} · ${esc(b.college)}</p><p>${when(r)}</p>
     <p class="note">${b.demo?'The buyer will see a demo confirmation. No book is reserved or meeting scheduled.':'Accepting reserves this copy for one student and closes all other requests for it.'}</p>
     ${btn(b.demo?'Confirm demo request':'Confirm pickup','confirm','primary full',`data-request="${r.id}"`)}`);
+}
+function confirmCancel(b,r) {
+  active=b;
+  const accepted=r.status==='accepted';
+  modal(accepted?'Cancel pickup?':'Cancel request?',`<h3>${esc(b.title)}</h3>
+    <p>${esc(r.place)} · ${when(r)}</p>
+    <p class="note">${accepted?`The ${b.mine?'buyer':'seller'} will see that you cancelled. The book becomes available for new requests.`:'The seller will see that you cancelled. You can send a new request while the book is available.'}</p>
+    ${btn(accepted?'Cancel pickup':'Cancel request','cancel-confirm','primary full',`data-request="${r.id}"`)}
+    ${btn('Keep it','close','secondary full')}`);
 }
 async function transact(button,action,title,info,destination) {
   if(busy) return;
@@ -433,7 +448,7 @@ document.addEventListener('submit',async e=>{
 });
 document.addEventListener('input',e=>{
   if(e.target.matches('#details [name=listingType]')) updateListingType();
-  if(e.target.closest('#details')&&['newPrice','condition','title','author','college','edition'].includes(e.target.name)) priceHint();
+  if(e.target.closest('#details')&&['price','newPrice','condition','title','author','college','edition'].includes(e.target.name)) priceHint();
   if(e.target.type==='search'){filters.q=e.target.value; grid();}
   if(e.target.closest('#details')&&draft) draft.fields=Object.fromEntries(new FormData($('#details')));
 });
@@ -461,12 +476,12 @@ document.addEventListener('click',async e=>{
   const {do:action,id,n,request}=button.dataset;
   const b=id?books.find(b=>b.id===id):active;
   try {
-    if(mode==='aws'&&!token&&['sell','request','activity','accept','confirm','publish','withdraw'].includes(action)) return gate();
+    if(mode==='aws'&&!token&&['sell','request','activity','accept','confirm','cancel','cancel-confirm','publish','withdraw'].includes(action)) return gate();
     switch(action) {
       case 'login': case 'signup': case 'forgot': gate(action); break;
       case 'resend': await accountForm('resend',{email:$('#account [name=email]').value}); break;
       case 'withdraw':
-        if(confirm('Hide this listing, photos and pickup details for everyone?')){
+        if(confirm('Withdraw this listing? Its photos will be hidden. Students who requested it will see that you withdrew it.')){
           await send('/api/books/'+b.id+'/withdraw',{});
           location.reload();
         }
@@ -520,6 +535,11 @@ document.addEventListener('click',async e=>{
         break;
       }
       case 'request': requestForm(); break;
+      case 'cancel': confirmCancel(b,b.requests.find(r=>r.id===request)); break;
+      case 'cancel-confirm':
+        await transact(button,()=>cancelRequest(active,request),'Cancelled',
+          active.mine?'The book is available for new requests.':'You can send a new request while the book is available.',
+          active.mine?'selling':'buying'); break;
       case 'accept': confirmAccept(b,b.requests.find(r=>r.id===request)); break;
       case 'confirm':
         if(active.demo) {

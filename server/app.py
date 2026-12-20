@@ -1,6 +1,7 @@
 """Shared BookLoop API and API Gateway HTTP API v2 Lambda adapter."""
 import base64
 import binascii
+import gzip
 import hashlib
 import time
 import io
@@ -10,6 +11,7 @@ import re
 import secrets
 import unicodedata
 from datetime import datetime, timedelta, timezone
+from functools import lru_cache
 from pathlib import Path
 
 from PIL import Image, ImageOps
@@ -28,6 +30,15 @@ CONDITIONS = ("Like new", "Good", "Fair", "Well worn")
 CONTACT = re.compile(
     r"@|(?:https?://|www\.|wa\.me/|t\.me/|mailto:|tel:)|(?:\d[\s.()+-]*){9,}", re.I
 )
+# Social handles are screened in free text only. A book title may name an app.
+HANDLE = re.compile(
+    r"\b(?:insta(?:gram)?|telegram|whats\s?app|snapchat|discord)\b\s*"
+    r"(?:id|handle|username|number)?\s*(?:[:=]|\bis\b)\s*\S", re.I
+)
+ISBN = re.compile(
+    r"(?<![\d+])(isbn(?:-1[03])?[\s:]*)?((?:97[89][\s-]?)?(?:\d[\s-]?){9}[\dX])(?!\d)", re.I
+)
+COMPRESS = {".txt", ".html", ".css", ".js", ".mjs", ".svg", ".json", ".ttf"}
 MIME = {
     ".txt": "text/plain; charset=utf-8",
     ".html": "text/html; charset=utf-8", ".css": "text/css; charset=utf-8",
@@ -63,7 +74,14 @@ def response(status, body, mime=None):
     return status, {**HEADERS, "Content-Type": mime}, body
 
 
-def static_file(path):
+@lru_cache(maxsize=64)
+def load_static(file, modified):
+    raw = file.read_bytes()
+    packed = gzip.compress(raw, 9, mtime=0) if file.suffix in COMPRESS else None
+    return raw, packed, 'W/"' + hashlib.sha256(raw).hexdigest()[:32] + '"'
+
+
+def static_file(path, request):
     relative = path[1:] if path != "/" else "index.html"
     parts = relative.split("/")
     if not path.startswith("/") or any(not re.fullmatch(r"[\w-][\w.-]*", p) for p in parts):
@@ -71,7 +89,20 @@ def static_file(path):
     file = WEB.joinpath(*parts).resolve()
     if not file.is_relative_to(WEB) or file.suffix not in MIME or not file.is_file():
         raise Problem(404, "File not found.")
-    return response(200, file.read_bytes(), MIME[file.suffix])
+    raw, packed, tag = load_static(file, file.stat().st_mtime_ns)
+    # Browsers keep a copy of the code but confirm it is current on each visit,
+    # so a deployment never mixes old and new files. Fonts and art rarely change.
+    lasting = parts[0] in ("fonts", "art")
+    extra = {"ETag": tag, "Vary": "Accept-Encoding",
+             "Cache-Control": "public, max-age=86400" if lasting else "public, no-cache"}
+    if tag in request.get("if-none-match", ""):
+        status, headers, body = response(304, b"", MIME[file.suffix])
+    elif packed and re.search(r"\bgzip\b(?!\s*;\s*q=0(?:\.0*)?\s*(?:,|$))", request.get("accept-encoding", "")):
+        status, headers, body = response(200, packed, MIME[file.suffix])
+        extra["Content-Encoding"] = "gzip"
+    else:
+        status, headers, body = response(200, raw, MIME[file.suffix])
+    return status, {**headers, **extra}, body
 
 
 def account(claims):
@@ -104,6 +135,21 @@ def read_json(headers, body):
     return data
 
 
+def without_isbns(text):
+    """Drop valid ISBNs so their digits are not mistaken for a phone number."""
+    def drop(match):
+        n = re.sub(r"[\s-]", "", match[2]).upper()
+        if len(n) == 13:
+            valid = n[:3] in ("978", "979") and n.isdigit() and sum(
+                int(d) * (3 if i % 2 else 1) for i, d in enumerate(n)) % 10 == 0
+        else:
+            # Ten digits also fit a phone number, so require the ISBN label.
+            valid = bool(match[1]) and len(n) == 10 and sum(
+                (10 if d == "X" else int(d)) * (10 - i) for i, d in enumerate(n)) % 11 == 0
+        return " x " if valid else match[0]
+    return ISBN.sub(drop, text)
+
+
 def text_field(data, field, limit, optional=False):
     value = data.get(field, "")
     if isinstance(value, str):
@@ -112,8 +158,9 @@ def text_field(data, field, limit, optional=False):
         raise Problem(400, f"Check {field}. Use up to {limit} characters.")
     if any(unicodedata.category(c) in ("Cc", "Cs") and c not in "\n\r\t" for c in value):
         raise Problem(400, f"Invalid characters in {field}.")
-    if CONTACT.search(unicodedata.normalize("NFKC", value)):
-        raise Problem(400, "Keep phone numbers, email addresses and links out of listings.")
+    plain = without_isbns(unicodedata.normalize("NFKC", value))
+    if CONTACT.search(plain) or (field not in ("title", "author", "query") and HANDLE.search(plain)):
+        raise Problem(400, "Keep phone numbers, email addresses, handles and links out of BookLoop.")
     return value
 
 
@@ -342,7 +389,8 @@ def view(book, user, scores):
     for request in book["requests"]:
         if not mine and request["buyer"] != user:
             continue
-        item = {k: request[k] for k in ("id", "place", "date", "time", "status", "offered") if k in request}
+        item = {k: request[k] for k in (
+            "id", "place", "date", "time", "status", "offered", "cancelledBy") if k in request}
         item["buyerRating"] = scores.get(("buyer", request["buyer"]))
         item["myRating"] = request.get("ratings", {}).get("buyer" if mine else "seller")
         role = "seller" if mine else "buyer"
@@ -352,6 +400,38 @@ def view(book, user, scores):
         item["unread"] = sum(m["role"] != role for m in messages[offset:])
         result["requests"].append(item)
     return result
+
+
+def withdrawn_view(book, user):
+    """Tell a requester what happened without exposing the photos or notes."""
+    result = {k: book[k] for k in (
+        "id", "title", "author", "edition", "condition", "price", "college")}
+    result.update(listingType=book.get("listingType", "sale"), status="withdrawn",
+                  notes="", mine=False, photos=[], requests=[])
+    for request in book["requests"]:
+        if request["buyer"] != user:
+            continue
+        item = {k: request[k] for k in (
+            "id", "place", "date", "time", "status", "cancelledBy") if k in request}
+        if item["status"] in ("pending", "accepted"):
+            item.update(status="cancelled", cancelledBy="seller")
+        result["requests"].append(item)
+    return result
+
+
+def cancel(store, user, book, version, request_id):
+    req = next((r for r in book["requests"] if r["id"] == request_id), None)
+    if not req or user not in (book["owner"], req["buyer"]):
+        raise Problem(403, "Only the pickup participants can cancel.")
+    role = "seller" if book["owner"] == user else "buyer"
+    if req["status"] == "accepted" and book["status"] == "reserved":
+        book["status"] = "available"
+    elif req["status"] != "pending" or role != "buyer":
+        raise Problem(409, "This pickup can no longer be cancelled.")
+    req.pop("handover", None)
+    req.update(status="cancelled", cancelledBy=role)
+    store.update(book, version)
+    return response(200, {"ok": True})
 
 
 def check_pickup(data):
@@ -379,19 +459,27 @@ def change_request(store, user, book, version, request_id, data):
         chosen = next((r for r in requests if r["id"] == request_id), None)
         if not chosen:
             raise Problem(404, "Pickup request not found.")
+        if chosen["status"] != "pending":
+            raise Problem(409, "This request is no longer open.")
         check_pickup(chosen)
         for request in requests:
-            request["status"] = "accepted" if request is chosen else "declined"
+            if request["status"] == "pending":
+                request["status"] = "accepted" if request is chosen else "declined"
         book["status"] = "reserved"
         result = response(200, {"ok": True})
     else:
         if book["owner"] == user:
             raise Problem(403, "You cannot request your own book.")
-        if any(r["buyer"] == user for r in requests):
+        previous = next((r for r in requests if r["buyer"] == user), None)
+        if previous and chat_open(previous):
             raise Problem(409, "You have already requested this book.")
-        if len(requests) >= 20:
+        # An expired, declined or cancelled request gives way to a new one.
+        closed = previous or next((r for r in requests if not chat_open(r)), None)
+        if len(requests) >= 20 and not closed:
             raise Problem(409, "No more requests can be added to this listing.")
         check_pickup(data)
+        if previous or len(requests) >= 20:
+            requests.remove(closed)
         new_id = secrets.token_hex(16)
         requests.append({
             "id": new_id, "buyer": user, "status": "pending", "place": data["place"],
@@ -399,6 +487,12 @@ def change_request(store, user, book, version, request_id, data):
         })
         if book.get("listingType") == "exchange":
             requests[-1]["offered"] = text_field(data, "offered", 120)
+        if previous and previous.get("messages"):
+            # Keep the recent conversation and leave room for new messages.
+            dropped = max(0, len(previous["messages"]) - 15)
+            requests[-1]["messages"] = previous["messages"][dropped:]
+            requests[-1]["read"] = {
+                role: max(0, count - dropped) for role, count in previous.get("read", {}).items()}
         result = response(201, {"id": new_id})
     store.update(book, version)
     return result
@@ -513,6 +607,19 @@ def handover(store, user, book_id, request_id, action, data):
     return response(200, result)
 
 
+def action_limit(path, headers, body):
+    """Reading a chat or finishing a pickup must not use up the general allowance."""
+    if path.startswith("/api/handover/"):
+        return "handover", 40
+    if path.endswith("/chat") and len(body) < 200:
+        try:
+            if read_json(headers, body).get("action") == "read":
+                return "read", 240
+        except Problem:
+            pass
+    return "write", 40
+
+
 def dispatch(store, method, path, headers, body, claims=None):
     if method == "GET" and path == "/api/config":
         config = {"mode": store.mode, "demoCatalog": (WEB / "catalog.json").is_file()}
@@ -522,7 +629,7 @@ def dispatch(store, method, path, headers, body, claims=None):
         return response(200, config)
     if not path.startswith("/api/"):
         if method == "GET":
-            return static_file(path)
+            return static_file(path, headers)
         raise Problem(405, "Only GET is supported here.")
     cloud = store.mode == "aws"
     if not cloud:
@@ -531,7 +638,7 @@ def dispatch(store, method, path, headers, body, claims=None):
         user = None
     else:
         user = account(claims)
-        if method == "POST" and not store.allow(user, "write", 40):
+        if method == "POST" and not store.allow(user, *action_limit(path, headers, body)):
             raise Problem(429, "Hourly action limit reached.")
     if cloud and path == "/api/me" and method == "GET":
         path = "/api/books"
@@ -554,6 +661,11 @@ def dispatch(store, method, path, headers, body, claims=None):
             books = sorted((b for b in records if not cloud or b.get("public") is True), key=lambda b: b["created"], reverse=True)
             scores = rating_summaries(books)
             result = {"books": [view(b, user, scores) for b in books]}
+            if cloud and user:
+                result["books"] += [
+                    withdrawn_view(b, user) for b in records
+                    if b.get("owner") and b.get("public") is not True
+                    and any(r["buyer"] == user for r in b["requests"])]
             if user:
                 preferences, _ = store.get("wishes:" + user)
                 result["alerts"] = alert_views(preferences) if preferences else []
@@ -565,7 +677,7 @@ def dispatch(store, method, path, headers, body, claims=None):
         if method == "POST":
             return publish(store, user, read_json(headers, body))
     match = re.fullmatch(
-        r"/api/books/([0-9a-f]{32})/(?:withdraw|photos/([0-3])|requests(?:/([0-9a-f]{32})/(?:accept|rate|chat))?)",
+        r"/api/books/([0-9a-f]{32})/(?:withdraw|photos/([0-3])|requests(?:/([0-9a-f]{32})/(?:accept|rate|chat|cancel))?)",
         path,
     )
     if not match:
@@ -577,6 +689,11 @@ def dispatch(store, method, path, headers, body, claims=None):
     if path.endswith("/withdraw"):
         if not cloud or method != "POST" or user != book["owner"]:
             raise Problem(403, "Seller only.")
+        if book["status"] == "reserved":
+            raise Problem(409, "Cancel the confirmed pickup before withdrawing this listing.")
+        for request in book["requests"]:
+            if request["status"] == "pending":
+                request.update(status="cancelled", cancelledBy="seller")
         book["public"] = False
         store.update(book, version)
         return response(200, {"ok": True})
@@ -588,6 +705,9 @@ def dispatch(store, method, path, headers, body, claims=None):
     if index is None and method == "POST":
         if path.endswith("/chat"):
             return chat(store, user, book, version, request_id, read_json(headers, body))
+        if path.endswith("/cancel"):
+            read_json(headers, body)
+            return cancel(store, user, book, version, request_id)
         if path.endswith("/rate"):
             return rate(store, user, book, version, request_id, read_json(headers, body))
         return change_request(store, user, book, version, request_id, read_json(headers, body))
@@ -627,7 +747,7 @@ def handler(event, context):
     except Exception as error:
         print("Gateway failure:", type(error).__name__)
         status, headers, payload = response(500, {"error": "Service unavailable."})
-    binary = not headers["Content-Type"].startswith(("text/", "application/json"))
+    binary = "Content-Encoding" in headers or not headers["Content-Type"].startswith(("text/", "application/json"))
     return {
         "statusCode": status, "headers": headers, "isBase64Encoded": binary,
         "body": base64.b64encode(payload).decode("ascii") if binary else payload.decode("utf-8"),
