@@ -2,25 +2,41 @@
 
 **AWS Winter Hacks** · A campus marketplace for used textbooks
 
-Before leaving for winter break, a seller can show the exact copy they want to sell, including a torn page or handwritten notes. A buyer can check the edition, compare prices in rupees and reserve a daytime pickup on campus. Students inspect the book and pay in person.
+[Open BookLoop on AWS](https://1ivlqtpu90.execute-api.ap-southeast-2.amazonaws.com/) | [Run locally](#try-both-sides-locally) | [Credits](CREDITS.md)
 
-**Project status** — Live on AWS in Sydney. The team verified the flow from creating a listing through confirming a pickup. This source edition starts empty and omits the standalone preview and fictional listings.
+BookLoop helps students sell, swap or donate textbooks on campus. Four photos show the actual copy, including notes or damage. Students arrange a daytime meeting in a private pickup chat, inspect the book and confirm the handover with a QR code. Any payment happens in person.
 
-## Local feature preview
+## Try a wishlist alert
 
-Use Node.js with npm to build the barcode reader and QR generator before running the Python server or SAM build. The generated browser bundle stays outside Git.
+On the live site, sign in and open **Saved > New alert**. Enter a subject such as Engineering and select **Create alert**. Choose **Test alert** next to that rule and leave the page open. Within about 30 seconds, look for the new-match count and a notification. Open the match to clear the private example. Your alert stays active and no book is published.
 
-```sh
-npm ci
-npm run build
-```
+The AWS site runs in Sydney. A fresh local checkout starts with an empty catalogue and two local student profiles. The optional engineering catalogue, seller configuration and standalone offline preview are excluded from this repository.
 
-- **Pickup alerts** check for changes every 15 seconds in a visible signed-in tab and on return to the page. While a dialog is open, finish or close it to resume checks. This uses the existing catalog read endpoint and adds read traffic. It does not send background push notifications.
+## Features
+
+- **List a book** offers **For sale**, **Book exchange** and **Free donation**. Earlier listings remain sales. Use **Filters > Offer type** to find each kind. Only sales use prices, the price guide and savings estimates.
+- **Exchanges** show the book wanted in return. The requester describes the book they can bring, visible only to the two participants. Accepting reserves the listed copy. Inspect both books before completing one QR handover. The offered book is described in text, so it does not reserve a second listing.
+- **Donations** use the same pickup steps without payment or a return book.
+- **Ratings** become available under **My activity** after a verified handover. Each participant can submit one score from 1 to 5. Seller averages appear on book details and buyer averages appear on incoming requests. Scores are averaged separately by role across visible completed listings. Withdrawing a listing removes its ratings from the averages. Practice handovers and the standalone offline preview do not earn ratings.
+- **Seller dashboard** under **My activity > Selling** filters listings by availability, reservation and handover. **Needs reply** counts books with at least one unexpired pending request. The handover total adds asking prices for completed sales. Practice listings are separate and payments are untracked.
+- **Search** combines words in any order across title, author, subject, edition and college. Try a course abbreviation such as DSA for Data Structures and Algorithms.
+- **Price guide** runs in the browser. A nearest-neighbour model uses three to five completed sale listings from other accounts with the same normalized title and author. It favours similar edition, condition and college, adjusts asking prices for wear and, where available, new-copy prices, then takes the median. It excludes practice records. With fewer than three comparable listings, the guide uses 70% of new price for Like new, 55% for Good, 40% for Fair or 25% for Well worn. Final payments are unknown. Sellers choose whether to apply the suggestion.
+- **Wishlist alerts** live under **Saved > New alert**. Search by title, author or subject and optionally set a college, offer type or maximum price. Up to 12 alerts sync per account. Opening matches marks them seen. Only available listings from other people qualify. Demos and samples are excluded. A dot on Saved indicates unseen matches. An empty search result also offers a shortcut to create an alert.
+- **Test an alert** under Saved by selecting **Test alert** on a wishlist rule. Leave the page open. After eight seconds the server includes a private example in your next account check. Look for a new match and a notification within about 30 seconds. The test permits polling for up to 45 seconds in a background tab, subject to browser throttling. Open the match or select **End test** to clear it. The example expires after five minutes, cannot be reserved and never enters the public catalogue.
+- **Pickup chat** opens from a real request in **My activity**. Each request has a separate conversation between its requester and the book owner. Pending requests with future slots and accepted pickups allow messages. Other conversations become read-only. Each thread holds up to 30 messages of 240 characters each. Avoid sharing contact details, payment information or pickup codes. Messages are stored as text with the request and remain in storage after withdrawal. They are not end-to-end encrypted.
+- **Updates** use the existing 15-second checks while a signed-in tab is visible. An open chat checks for replies without replacing your draft. Other dialogs pause updates. Alerts and chat require the server. No background push or email is sent. Chat opens, sends and wishlist changes count toward the existing AWS limit of 40 actions per account per hour.
 - **ISBN lookup** is optional in the Details step. Scan the back photo, use a close-up or type an ISBN. Choose **Look up** to query [Open Library](https://openlibrary.org/dev/docs/api/books) with the ISBN. BookLoop checks the author credit and [Open Library Search](https://openlibrary.org/dev/docs/api/search) for missing names. If metadata is incomplete, it checks [Crossref](https://www.crossref.org/documentation/retrieve-metadata/rest-api/) for a matching book ISBN. Manual edits are retained. Images stay on the device during scanning. Verify suggestions before publishing.
 - **Handover** starts after acceptance. In **Buying**, the buyer opens **Show pickup QR** at the meeting. In **Selling**, the seller selects **Verify pickup** and scans a photo of the QR or enters its code. Confirm only after handing over the book. Each code expires after ten minutes. Generating another replaces it. This does not process payment.
 - **Books back in use** counts completed handovers from visible listings across colleges, including a personal total. Estimated savings add positive differences between the optional seller-reported new-copy price and asking price. Withdrawing a listing removes it from these figures. Demo transactions never count.
 
 ## Try both sides locally
+
+Build the barcode reader and QR generator with Node.js and npm before starting the server or running a SAM build. The generated bundle stays outside Git.
+
+```sh
+npm ci
+npm run build
+```
 
 From the repository root, use Python 3.12. On Windows PowerShell run
 
@@ -40,10 +56,11 @@ python3.12 -m venv .venv
 
 Open [BookLoop on localhost](http://127.0.0.1:8000/) with browser storage enabled. No AWS account or environment file is needed.
 
-1. As **Student 1**, select **Sell**. Take or choose four photos of your own book showing the front, back, spine and a page or damage. Review any brightness or blur warnings.
+1. As **Student 1**, select **List a book**. Take or choose four photos of your own book showing the front, back, spine and a page or damage. Review any brightness or blur warnings.
 2. Enter the book details, college, condition and asking price. Review the listing and select **Create listing**.
 3. Use the profile menu to switch to **Student 2**. Search for the title, filter by college and enlarge a photo. Select **Request campus pickup**, choose a meeting point and a future slot within 30 days in India time, then **Send request**.
 4. Switch back to **Student 1**. Under **My activity → Selling**, select **Accept pickup** and **Confirm pickup**. Check **Buying** as Student 2. The accepted request reserves the copy and closes competing requests.
+5. Open the chat from the request, send a short message and switch profiles to read it. For a local handover, select **Show pickup QR** as Student 2. Note the temporary code, then choose **Verify pickup** as Student 1 and enter the code. Confirm the handover and try the rating controls on both profiles.
 
 The local server binds to loopback and stores data in `.local/books.sqlite3`. Local profiles use browser keys and simulate two students. Keep the same browser and origin during the walkthrough. Stop the server with Ctrl+C.
 
@@ -70,7 +87,7 @@ The shared demo stores proposed slots in private DynamoDB records separate from 
 | [Browser app](web/) | Vanilla JavaScript guides photo capture, checks brightness and sharpness, and compresses JPEGs. Buyers judge condition. |
 | Amazon Cognito and API Gateway | Visitors can browse. Email verification and sign-in unlock selling, pickup requests and private activity. The gateway validates tokens on protected routes. |
 | [AWS Lambda](server/app.py) | Serves the site and API, checks ownership and re-encodes uploads to remove metadata. |
-| [DynamoDB and S3](server/storage.py) | DynamoDB stores listings and requests. Conditional writes prevent conflicting reservations. Lambda checks listing visibility before serving photos from a private S3 bucket. |
+| [DynamoDB and S3](server/storage.py) | DynamoDB stores listings, requests, messages, ratings and account wishlist alerts. Conditional writes prevent conflicting reservations. Lambda checks listing visibility before serving photos from a private S3 bucket. |
 
 [AWS SAM template](template.yaml) · [Build inputs](Makefile) · [Credits](CREDITS.md)
 

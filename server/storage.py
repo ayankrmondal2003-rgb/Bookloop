@@ -46,7 +46,8 @@ class LocalStore:
 
     def all(self):
         with self.connect() as db:
-            return [json.loads(row[0]) for row in db.execute("SELECT doc FROM books")]
+            # Keep newest inserts first when the stable timestamp sort encounters ties.
+            return [json.loads(row[0]) for row in db.execute("SELECT doc FROM books WHERE id NOT LIKE 'wishes:%' ORDER BY rowid DESC")]
 
     def get(self, book_id):
         with self.connect() as db:
@@ -55,6 +56,12 @@ class LocalStore:
 
     def update(self, book, version):
         with self.connect() as db:
+            if version is None and book["id"].startswith("wishes:"):
+                try:
+                    db.execute("INSERT INTO books VALUES (?, ?, ?)", (book["id"], 1, json.dumps(book)))
+                except sqlite3.IntegrityError as error:
+                    raise Conflict from error
+                return
             changed = db.execute(
                 "UPDATE books SET doc = ?, version = version + 1 WHERE id = ? AND version = ?",
                 (json.dumps(book), book["id"], version),
@@ -124,7 +131,9 @@ class AwsStore:
 
     def all(self):
         # For a bounded catalog. Follow DynamoDB's 1 MB response boundaries.
-        options = {"ConsistentRead": True, "ProjectionExpression": "doc"}
+        options = {"ConsistentRead": True, "ProjectionExpression": "doc",
+                   "FilterExpression": "NOT begins_with(id, :wishlist)",
+                   "ExpressionAttributeValues": {":wishlist": "wishes:"}}
         books = []
         while True:
             page = self.table.scan(**options)
@@ -138,9 +147,9 @@ class AwsStore:
         return (json.loads(item["doc"]), int(item["version"])) if item else (None, None)
 
     def update(self, book, version):
-        # Only the first request for a demo title can create its private row.
+        # Only private demo and wishlist rows can be created on first use.
         if version is None:
-            if not book["id"].startswith("practice:"):
+            if not book["id"].startswith(("practice:", "wishes:")):
                 raise Conflict
             try:
                 self.table.put_item(

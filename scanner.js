@@ -1,5 +1,5 @@
 // Bundled locally so no image, camera frame or handover code leaves the device.
-import {BinaryBitmap, HybridBinarizer, RGBLuminanceSource, QRCodeReader, EAN13Reader} from '@zxing/library';
+import {BinaryBitmap, HybridBinarizer, RGBLuminanceSource, DecodeHintType, QRCodeReader, EAN13Reader} from '@zxing/library';
 import qrcode from 'qrcode-generator';
 
 export function decode(image, isbn) {
@@ -15,7 +15,14 @@ export function decode(image, isbn) {
   const source=new RGBLuminanceSource(new Int32Array(pixels.data.buffer),canvas.width,canvas.height);
   const bitmap=new BinaryBitmap(new HybridBinarizer(source));
   const reader=isbn?new EAN13Reader():new QRCodeReader();
-  return reader.decode(bitmap).getText();
+  try {
+    return reader.decode(bitmap).getText();
+  } catch (error) {
+    if (isbn) throw error;
+    // Straight, tightly framed tickets can confuse the camera-oriented finder.
+    // Try sampling the module grid directly when the image is a clean QR.
+    return new QRCodeReader().decode(bitmap,new Map([[DecodeHintType.PURE_BARCODE,true]])).getText();
+  }
 }
 
 export function draw(canvas,code) {

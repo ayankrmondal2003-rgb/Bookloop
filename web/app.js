@@ -7,7 +7,7 @@ const option=(value,label,current)=>`<option value="${esc(value)}" ${value===cur
 const btn=(label,action,cls='primary',attributes='')=>`<button type="button" class="btn ${cls}" data-do="${action}" ${attributes}>${label}</button>`;
 const modeName=()=>({local:'Local demo',aws:'Public · AWS'}[mode]);
 let books=[], saved=[], page='browse', active, tab='selling', busy=false, draft=null, noticeTimer;
-const defaults=()=>({q:'',kind:'',college:'',condition:'',max:'',sort:'Newest first'});
+const defaults=()=>({q:'',kind:'',listingType:'',college:'',condition:'',max:'',sort:'Newest first'});
 let filters=defaults();
 const imageUrls=new Map();
 
@@ -36,7 +36,7 @@ function modal(title,body,cls='',back='') {
 function closePanel() {
   if(busy) return;
   stopCamera();
-  if(draft) tell('Draft kept until you leave this page. Choose Sell a book to resume.');
+  if(draft) tell('Draft kept until you leave this page. Choose List a book to resume.');
   panel.close();
 }
 panel.addEventListener('cancel',e=>{ e.preventDefault(); closePanel(); });
@@ -69,7 +69,7 @@ const observer=new IntersectionObserver(entries=>{
 function hydrate(root=document) { $$('img[data-src]',root).forEach(el=>observer.observe(el)); }
 function switchProfile() {
   if(draft) { modal('Draft in progress',`<p>Finish or discard your listing before switching students.</p>${btn('Resume listing','sell','primary full')}`); return; }
-  user=1-user; write('student',user); saved=[]; books=[];
+  user=1-user; write('student',user); saved=[]; books=[]; alerts=[];
   panel.close(); filters=defaults(); navigate('browse');
   tell('Switched to '+students[user]);
 }
@@ -82,12 +82,13 @@ function profile() {
     ${btn(icon('switch')+' Switch to '+students[1-user],'switch','primary full')}`);
 }
 function header() {
-  const inbound=books.some(b=>b.mine&&b.requests.some(r=>r.status==='pending'&&future(r)));
+  const inbound=books.some(b=>b.requests.some(r=>r.unread||(b.mine&&r.status==='pending'&&future(r))));
+  const fresh=newMatches().size;
   $('#header').innerHTML=`<div class="wrap bar">
     <button data-do="browse" class="brand"><img width="36" height="34" alt="" src="art/mark.svg">BookLoop</button>
     <nav aria-label="Marketplace">${[['browse','grid','Browse'],['saved','save','Saved'],['activity','bag','My activity']].map(([p,i,s])=>
-      `<button class="${page===p?'current':''}" data-do="${p}" ${page===p?'aria-current="page"':''}>${icon(i,18)}${s}${p==='activity'&&inbound?'<span class="dot" aria-label="New requests"></span>':''}</button>`).join('')}</nav>
-    ${btn(icon('plus')+'<span>Sell<span class="long"> a book</span></span>','sell','primary sell')}
+      `<button class="${page===p?'current':''}" data-do="${p}" ${page===p?'aria-current="page"':''}>${icon(i,18)}${s}${(p==='activity'&&inbound)||(p==='saved'&&fresh)?'<span class="dot" aria-label="New activity"></span>':''}</button>`).join('')}</nav>
+    ${btn(icon('plus')+'<span>List<span class="long"> a book</span></span>','sell','primary sell')}
     <button class="profile" data-do="profile"><span class="avatar">${mode==='aws'?icon('shield'):students[user][0]}</span>
       <span><small>${modeName()}</small>${mode==='aws'?(token?'Account':'Sign in'):students[user]}</span>${icon('down',15)}</button>
   </div>`;
@@ -99,10 +100,10 @@ function banner() {
     <img class="scene" src="art/hero.svg" alt="">
     <div class="intro"><div class="eyebrow">${icon('snow',18)} Campus marketplace</div>
       <h1>Winter Book Swap</h1>
-      <p>Buy and sell used textbooks on campus this winter break.</p>
+      <p>Buy, sell, exchange or donate textbooks on campus.</p>
     </div>
     <form id="search" class="search" role="search">
-      <label class="query">${icon('search',21)}<input type="search" aria-label="Search by title or author" placeholder="Title or author" value="${esc(filters.q)}"></label>
+      <label class="query">${icon('search',21)}<input type="search" aria-label="Search by title, author, subject, edition or college" placeholder="Title, author or campus" value="${esc(filters.q)}"></label>
       <label class="college">${icon('campus',20)}
         <select aria-label="College" id="campus">${option('','All colleges',filters.college)}${campuses().map(c=>option(c,c,filters.college)).join('')}</select>${icon('down',16)}
       </label>
@@ -113,9 +114,10 @@ function banner() {
 function render() {
   observer.disconnect(); header();
   $('#main').innerHTML=page==='activity'?activity():`${page==='browse'?banner():''}
+    ${page==='saved'?wishlistPanel():''}
     <section class="market"><div class="toolbar">
     <h2>${page==='saved'?'Saved books':'Browse books'} <span class="count" id="count"></span></h2>
-    <div class="tools">${btn(icon('filters',18)+'<span>Filters</span>','filters','secondary','id="filterBtn"')}
+    <div class="tools">${btn(icon('filters',18)+'<span>Filters</span>','filters','secondary','id="filterBtn" aria-label="Filters"')}
       <label class="btn secondary sort">${icon('sort',17)}<select aria-label="Sort books" id="sort">
       ${['Newest first','Lowest price','Highest price'].map(s=>option(s,s,filters.sort)).join('')}</select>${icon('down',15)}</label>
     </div></div>${demoCatalog.length?`<div class="demo-bar">
@@ -126,21 +128,23 @@ function render() {
   hydrate();
 }
 function grid() {
-  const keyword=filters.q.trim().toLowerCase();
+  const keyword=filters.q.trim(),terms=searchWords(keyword);
   let filtered=books.filter(b=>(page==='saved'?saved.includes(b.id):b.status==='available')
+    &&(!filters.listingType||(b.listingType||'sale')===filters.listingType)
     &&(!filters.kind||(filters.kind==='demo')===!!b.demo)
-    &&(b.title+' '+b.author+' '+(b.branch||'')).toLowerCase().includes(keyword)
+    &&matchesBook(b,terms)
     &&(!filters.college||b.college===filters.college)
     &&(!filters.condition||b.condition===filters.condition)
     &&(!filters.max||b.price<=Number(filters.max)));
   if(filters.sort!=='Newest first') filtered.sort((a,b)=>(a.price-b.price)*(filters.sort==='Lowest price'?1:-1));
   $('#count').textContent=filtered.length;
-  const applied=[filters.condition,filters.max?'Up to '+money(filters.max):''].filter(Boolean);
+  const applied=[listingTypes[filters.listingType],filters.condition,filters.max?'Up to '+money(filters.max):''].filter(Boolean);
   $('#applied').innerHTML=applied.length?`<div class="applied">${esc(applied.join(' · '))}${btn('Clear filters','reset','text')}</div>`:'';
   const empty=page==='saved'&&!saved.length?'Save a book with the bookmark icon to find it here.':keyword||filters.kind||filters.college||applied.length?'No books match those filters.':'No available books yet. List the first one on your campus.';
   $('#grid').innerHTML=filtered.length?`<div class="cards">${filtered.map(card).join('')}</div>`:
     `<div class="empty">${icon(page==='saved'?'save':'book',38)}<h3>${empty}</h3>
-    ${keyword||filters.kind||filters.college||applied.length?btn('Clear search and filters','reset'):btn(page==='saved'?'Browse books':'Sell a book',page==='saved'?'browse':'sell')}</div>`;
+    ${page==='browse'&&keyword&&mode!=='offline'?btn('Alert me about this search','new-alert','secondary'):''}
+    ${keyword||filters.kind||filters.college||applied.length?btn('Clear search and filters','reset'):btn(page==='saved'?'Browse books':'List a book',page==='saved'?'browse':'sell')}</div>`;
   hydrate($('#grid'));
 }
 function badge(b) {
@@ -158,7 +162,7 @@ function card(b) {
       ${b.demo?'<span class="demo-stamp">DEMO</span>':''}
       ${b.mine?'<span class="owner-label">Yours</span>':''}</span>
       <span class="info">
-        <span class="row baseline"><strong class="title">${esc(b.title)}</strong><strong class="price">${money(b.price)}</strong></span>
+        <span class="row baseline"><strong class="title">${esc(b.title)}</strong><strong class="price">${priceLabel(b)}</strong></span>
         <span class="author">${esc(b.author)} · ${esc(edition(b))}</span>
         <span class="location">${icon('pin',15)}${esc(b.college)}</span>
         ${b.status==='completed'?'<span class="condition c2">Handed over</span>':b.status==='reserved'?'<span class="condition c2">Reserved</span>':badge(b)}
@@ -170,25 +174,28 @@ function showFilters() {
   modal('Filter books',`<form id="filters" class="stack">
     <label>Condition<select name="condition">${option('','Any condition',filters.condition)}
     ${conditions.map(c=>option(c,c,filters.condition)).join('')}</select></label>
+    <label>Offer type<select name="listingType">${option('','All offers',filters.listingType)}
+    ${Object.entries(listingTypes).map(([k,v])=>option(k,v,filters.listingType)).join('')}</select></label>
     <label>Maximum price (₹)<input name="max" type="number" inputmode="numeric" placeholder="Any price" min="1" max="99999" value="${esc(filters.max)}"></label>
     <div class="actions">${btn('Reset','reset','text')}<button class="btn primary">Apply filters</button></div>
   </form>`);
 }
 async function refresh() {
   saved=read('saved:'+identity(),[]);
-  books=await loadBooks();
+  ({books,alerts}=await loadBooks());
   if(filters.college&&!campuses().includes(filters.college)) filters.college='';
   render();
 }
 let navVersion=0;
 async function navigate(to) {
   const token=++navVersion;
+  sellerFilter='all';
   page=to; filters=defaults(); panel.close(); render();
   window.scrollTo(0,0);
   try {
     const result=await loadBooks();
     if(token===navVersion&&!panel.open) {
-      books=result; saved=read('saved:'+identity(),[]); render();
+      ({books,alerts}=result); saved=read('saved:'+identity(),[]); render();
     }
   } catch(e) { if(e.code===401) location.reload(); else warn(e); }
 }
@@ -206,27 +213,34 @@ function requestBlock(b,r) {
     <span class="location">${icon('pin',16)}${esc(r.place)} · ${esc(b.college)}</span>
     <span class="location">${icon('clock',16)}${when(r)}</span>
     ${b.demo?'<span>Practice only. No in-person meeting.</span>':''}
+    ${r.offered?offerTerms(b,r):''}
+    ${b.mine?reputation('Buyer',r.buyerRating):''}
     ${handoverButton(b,r)}
+    ${chatButton(b,r)}
+    ${ratingControl(b,r)}
     ${b.mine&&pending?btn(b.demo?'Accept demo request':'Accept pickup','accept','primary',`data-id="${b.id}" data-request="${r.id}"`):''}
   </div>`;
 }
 function activity() {
-  const priority=b=>b.requests.some(r=>r.status==='pending'&&future(r))?2:b.requests.length?1:0;
+  const priority=b=>needsReply(b)?2:b.requests.length?1:0;
   const selling=books.filter(b=>b.mine).sort((a,b)=>priority(b)-priority(a));
   const buying=books.filter(b=>!b.mine&&b.requests.length);
-  const offers=tab==='selling'?selling:buying;
+  const dashboard=tab==='selling'?sellerOverview(selling):null;
+  const offers=dashboard?dashboard.items:buying;
   return `<section class="activity">
     <div class="toolbar"><h1>My activity</h1>${btn(icon('refresh',17)+' Refresh','refresh','secondary')}</div>
     ${impactSummary()}
     <div class="tabs">${[['selling','Selling',selling],['buying','Buying',buying]].map(([id,name,items])=>btn(name+' ('+items.length+')',id,tab===id?'selected':'')).join('')}</div>
-    ${offers.length?offers.map(b=>`<article class="offer">
+    ${dashboard?.html||''}
+    ${dashboard&&selling.length&&!offers.length?`<div class="empty"><h3>No listings in this view</h3>
+      ${btn('Show all listings','seller-filter','secondary','data-filter="all"')}</div>`:offers.length?offers.map(b=>`<article class="offer">
       <button class="offer-head" data-do="detail" data-id="${b.id}">${imageFor(b)}
         <span><span class="eyebrow">${b.demo?'Demo · Practice only':b.status==='completed'?'Handed over':b.status==='reserved'?'Reserved':'Available'}</span>
-        <strong>${esc(b.title)} · ${money(b.price)}</strong><span>${esc(b.college)}</span></span>${icon('right')}</button>
+        <strong>${esc(b.title)} · ${priceLabel(b)}</strong><span>${esc(b.college)}</span></span>${icon('right')}</button>
       ${b.requests.length?b.requests.map(r=>requestBlock(b,r)).join(''):'<p>No pickup requests yet.</p>'}
     </article>`).join(''):`<div class="empty">${icon('bag',38)}
       <h3>${tab==='selling'?'No books listed yet':'No pickup requests yet'}</h3>
-      ${tab==='selling'?btn('Sell a book','sell'):btn('Browse books','browse')}</div>`}
+      ${tab==='selling'?btn('List a book','sell'):btn('Browse books','browse')}</div>`}
     <p class="muted">Updates every 15 seconds while this page is active. ${mode==='aws'?'Sign in with the same account to return.':'Keep this browser’s data to retain access.'}</p>
     </section>`;
 }
@@ -239,7 +253,7 @@ function detail(b,i=0) {
     </div><div class="description">
       <div class="row">${badge(b)}${bookmark(b)}</div>
       <h2>${esc(b.title)}</h2><p>${esc(b.author)} · ${esc(b.branch)}</p>
-      <h3 class="price">${money(b.price)} · Sample price</h3>
+      <h3 class="price">${priceLabel(b)} · Sample price</h3>
       <p class="note">No physical copy is for sale. ${sharedDemo?'Only the buyer and demo seller can see a request. No meeting will take place.':'Practice stays on this page until reload or sign-out.'}</p>
       ${b.requests.map(r=>requestBlock(b,r)).join('')}
       ${b.mine?'<p>Your demo listing. Use another account to request it.</p>':
@@ -256,27 +270,32 @@ function detail(b,i=0) {
     </div><div class="description">
     <div class="row">${badge(b)}${bookmark(b)}</div>
     <h2>${esc(b.title)}</h2><p>${esc(b.author)} · ${esc(edition(b))}</p>
-    <h3 class="price">${money(b.price)}</h3><p class="location">${icon('pin',17)}${esc(b.college)}</p>
+    <h3 class="price">${priceLabel(b)}</h3><p class="location">${icon('pin',17)}${esc(b.college)}</p>
+    ${reputation('Seller',b.sellerRating)}
+    ${b.requests.some(r=>r.offered)?'':offerTerms(b)}
     ${b.notes?`<h4>Seller’s notes</h4><p class="notes">${esc(b.notes)}</p>`:''}
     ${b.requests.map(r=>requestBlock(b,r)).join('')}
-    ${canBuy?`${btn('Request campus pickup','request','primary full')}<p class="caption">Inspect the book and pay in person.</p>`:
+    ${canBuy?`${btn('Request campus pickup','request','primary full')}${!b.listingType||b.listingType==='sale'?'<p class="caption">Inspect the book and pay in person.</p>':''}`:
       b.mine?btn('View my listings','selling','secondary full')+(mode==='aws'?btn('Withdraw listing','withdraw','text full'):''):!b.requests.length?(b.status==='completed'?'<h4>Handed over</h4>':'<h4>Reserved</h4>'):''}
     </div></div>`,'wide');
 }
 function requestForm() {
-  modal(active.demo?'Simulate pickup':'Request campus pickup',`<h3>${esc(active.title)} · ${money(active.price)}</h3>
+  modal(active.demo?'Simulate pickup':'Request campus pickup',`<h3>${esc(active.title)} · ${priceLabel(active)}</h3>
     <p class="location">${icon('pin',16)}${esc(active.college)}</p>
+    ${offerTerms(active)}
     <form class="stack" id="request">
+      ${active.listingType==='exchange'?'<label>Book you offer in return<input name="offered" required maxlength="120" placeholder="Title, edition and condition"></label><p class="help">Leave out contact details. Only the listing owner sees your offer.</p>':''}
       <label>Meeting point<select name="place">${places.map(p=>option(p,p)).join('')}</select></label>
       <label>Pickup date<input type="date" name="date" min="${today()}" max="${today(30)}" value="${today(1)}" required></label>
       <label>Time (IST)<select name="time">${slots.map((s,i)=>option(s,['10 am','1 pm','4 pm'][i])).join('')}</select></label>
-      <p class="muted">${active.demo?(sharedDemo?'Your proposed slot will be sent to the demo seller. No real meeting will be scheduled.':'Practice only. No seller will be contacted and no meeting will be scheduled.'):'Only the seller sees your request. Meet in public and check the book before paying in person.'}</p>
+      <p class="muted">${active.demo?(sharedDemo?'Your proposed slot will be sent to the demo seller. No real meeting will be scheduled.':'Practice only. No seller will be contacted and no meeting will be scheduled.'):'Only the seller sees your request. Meet in public and inspect the book before confirming pickup.'}</p>
       <button class="btn primary">${active.demo?(sharedDemo?'Send demo request':'Simulate request'):'Send request'}</button>
     </form>`,'','detail');
 }
 function confirmAccept(b,r) {
   active=b;
-  modal(b.demo?'Confirm demo request':'Confirm pickup',`<h3>${esc(b.title)} · ${money(b.price)}</h3>
+  modal(b.demo?'Confirm demo request':'Confirm pickup',`<h3>${esc(b.title)} · ${priceLabel(b)}</h3>
+    ${offerTerms(b,r)}
     <p>${esc(r.place)} · ${esc(b.college)}</p><p>${when(r)}</p>
     <p class="note">${b.demo?'The buyer will see a demo confirmation. No book is reserved or meeting scheduled.':'Accepting reserves this copy for one student and closes all other requests for it.'}</p>
     ${btn(b.demo?'Confirm demo request':'Confirm pickup','confirm','primary full',`data-request="${r.id}"`)}`);
@@ -288,7 +307,8 @@ async function transact(button,action,title,info,destination) {
   button.textContent='Saving…';
   try {
     await action();
-    draft=null;
+    if(button.dataset.do==='publish') draft=null;
+    sellerFilter='all';
     tab=destination;
     page='activity';
     let stale=false;
@@ -372,6 +392,12 @@ document.addEventListener('submit',async e=>{
       case 'filters':
         Object.assign(filters,data); panel.close(); grid(); break;
       case 'search': $('.market').scrollIntoView({behavior:'smooth'}); break;
+      case 'wishlist': await saveAlert({...data,action:'add',maximum:Number(data.maximum)}); break;
+      case 'chat': await syncChat(form,data.message); break;
+      case 'rating':
+        await transact(e.submitter,()=>send('/api/books/'+active.id+'/requests/'+form.dataset.request+'/rate',{stars:Number(data.stars)}),
+          'Rating saved','Thank you for rating this pickup.',active.mine?'selling':'buying');
+        break;
       case 'transfer': {
         const code=$('#handover-code').value.toLowerCase().replace(/\s/g,'');
         await transact(e.submitter,()=>send(transferPath(active,form.dataset.request)+'/complete',{code}),
@@ -406,6 +432,8 @@ document.addEventListener('submit',async e=>{
   } catch(error) { warn(error); }
 });
 document.addEventListener('input',e=>{
+  if(e.target.matches('#details [name=listingType]')) updateListingType();
+  if(e.target.closest('#details')&&['newPrice','condition','title','author','college','edition'].includes(e.target.name)) priceHint();
   if(e.target.type==='search'){filters.q=e.target.value; grid();}
   if(e.target.closest('#details')&&draft) draft.fields=Object.fromEntries(new FormData($('#details')));
 });
@@ -446,6 +474,18 @@ document.addEventListener('click',async e=>{
       case 'close': closePanel(); break;
       case 'browse': case 'saved': case 'activity': await navigate(action); break;
       case 'selling': case 'buying': tab=action; await navigate('activity'); break;
+      case 'seller-filter':
+        sellerFilter=button.dataset.filter;
+        render();
+        $('.metric[aria-pressed=true]')?.focus({preventScroll:true});
+        break;
+      case 'use-price': {
+        const input=$('#details [name=price]');
+        input.value=n;
+        input.dispatchEvent(new Event('input',{bubbles:true}));
+        input.focus();
+        break;
+      }
       case 'refresh': await refresh(); tell('Activity updated'); break;
       case 'profile': profile(); break;
       case 'switch': switchProfile(); break;
@@ -465,6 +505,13 @@ document.addEventListener('click',async e=>{
       case 'clear-demo':
         if(b.demo){ practice.delete(practiceKey(b)); b.requests=[]; panel.close(); render(); }
         break;
+      case 'new-alert': newAlert(); break;
+      case 'test-alert': await saveAlert({action:'test',id}); break;
+      case 'end-test': await saveAlert({action:'end-test',id}); break;
+      case 'view-alert': await viewAlert(id); break;
+      case 'remove-alert': await saveAlert({action:'remove',id}); break;
+      case 'chat': await openChat(b,request); break;
+      case 'rate': ratePickup(b,request); break;
       case 'handover': await openTransfer(b,request,button); break;
       case 'lookup': await lookupISBN(button); break;
       case 'scan-back': {

@@ -92,8 +92,8 @@ async function configure() {
 }
 
 async function loadBooks() {
-  const {books,demoInbox}=await send(mode==='aws'&&token?'/api/me':'/api/books');
-  return withDemos(books,demoInbox);
+  const {books,demoInbox,alerts=[]}=await send(mode==='aws'&&token?'/api/me':'/api/books');
+  return {books:withDemos(books,demoInbox),alerts};
 }
 async function publish(book) {
   return send('/api/books',book);

@@ -18,7 +18,7 @@ function capture(index=draft.index,message='') {
   const photo=draft.photos[index], complete=draft.photos.every(p=>p?.reviewed);
   const label=views[index][0];
   const warning=photo&&!photo.reviewed;
-  modal('Sell a book',`${steps(0)}
+  modal('List a book',`${steps(0)}
     <div class="capture-head"><h3>${label}</h3><small>${index+1} / 4</small></div><p>${views[index][1]}</p>
     <div class="slots">${views.map(([view],i)=>`<button data-do="slot" data-n="${i}" class="${index===i?'chosen':''}" aria-label="${view}">
       ${draft.photos[i]?`<img src="${draft.photos[i].data}" alt="">${icon(draft.photos[i].reviewed?'check':'alert',16)}`:icon('camera',19)}
@@ -82,6 +82,9 @@ function showDetails() {
   modal('Book details',`${steps(1)}
     ${mode==='offline'?'':isbnPanel()}
     <form id="details" class="stack">
+      <label>Listing type<select name="listingType">${Object.entries(listingTypes).map(([k,v])=>option(k,v,f.listingType||'sale')).join('')}</select></label>
+      <label data-exchange>Book wanted in return<input name="wanted" value="${esc(f.wanted)}" maxlength="120" placeholder="Title, edition and condition"></label>
+      <p class="terms" data-donation>Give this book away for free. The recipient will request a campus pickup.</p>
       ${field('title','Book title','As printed on the cover')}
       ${field('author','Author','Author or editor')}
       <div class="pair">${field('edition','Edition','e.g. 3rd','',40)}
@@ -90,23 +93,27 @@ function showDetails() {
       ${field('college','College','Where can you meet?','list="colleges"')}
       <datalist id="colleges">${campuses(false).map(c=>option(c,c)).join('')}</datalist>
       <label>Condition<select name="condition" required>${option('','Choose the actual condition',f.condition)}${conditions.map(c=>option(c,c,f.condition)).join('')}</select></label>
+      <div id="price-guide" aria-live="polite"></div>
       <label>Notes on wear (optional)<textarea name="notes" maxlength="300" rows="3" placeholder="Mention marks, creases or missing pages.">${esc(f.notes)}</textarea></label>
       <p class="help">Describe the book yourself. Leave phone numbers, handles and links out of the listing.</p>
       <button class="btn primary">Review listing ${icon('right',18)}</button>
     </form>`,'seller','return');
+  updateListingType();
 }
 function reviewForm(fields) {
   const clean=Object.fromEntries(Object.entries(fields).map(([k,v])=>[k,v.trim()]));
   if(['title','author','college','edition','condition'].some(k=>!clean[k])) throw new Error('Fill in all required details.');
   if(Object.entries(clean).some(([k,v])=>k!=='price'&&/@|(?:https?:\/\/|www\.|wa\.me\/|t\.me\/|mailto:|tel:)|(?:\d[\s.()+-]*){9,}/i.test(v.normalize('NFKC'))))
     throw new Error('Remove phone numbers, email addresses, handles and links.');
-  clean.price=Number(clean.price);
+  if(clean.listingType==='exchange'&&!clean.wanted) throw new Error('Enter the book you want in return.');
+  clean.price=Number(clean.price||0);
   if(clean.newPrice) clean.newPrice=Number(clean.newPrice);
   else delete clean.newPrice;
   draft.fields=clean;
   modal('Review listing',`${steps(2)}
     <div class="review-images">${draft.photos.map((p,i)=>`<button data-do="slot" data-n="${i}"><img src="${p.data}" alt="${views[i][0]}"><small>${['Front','Back','Spine','Page / wear'][i]}</small></button>`).join('')}</div>
-    <div class="row"><h3>${esc(clean.title)}</h3><strong class="price">${money(clean.price)}</strong></div>
+    <div class="row"><h3>${esc(clean.title)}</h3><strong class="price">${priceLabel(clean)}</strong></div>
+    ${offerTerms(clean)}
     <p>${esc(clean.author)} · ${esc(edition(clean))}</p><p class="location">${icon('pin',17)}${esc(clean.college)}</p>
     ${clean.newPrice?`<p>New-copy price · ${money(clean.newPrice)}</p>`: ''}
     ${badge(clean)}<p class="notes">${esc(clean.notes)}</p>
@@ -150,4 +157,76 @@ async function sellAction(action,button,index) {
       break;
     }
   }
+}
+
+const conditionGuide={'Like new':70,Good:55,Fair:40,'Well worn':25};
+
+// Local nearest-neighbour regression on completed listings. Payments are never recorded.
+function comparablePrice(items,fields) {
+  const normalize=value=>searchWords(value||'').join(' ');
+  const title=normalize(fields.title),author=normalize(fields.author);
+  const grade=conditions.indexOf(fields.condition),amount=Number(fields.newPrice);
+  if(!title||!author||grade<0) return null;
+  const candidates=[];
+  for(const b of items) {
+    if(b.demo||b.sample||b.mine||b.status!=='completed'||(b.listingType||'sale')!=='sale'
+       ||!(b.price>0)||normalize(b.title)!==title||normalize(b.author)!==author) continue;
+    const other=conditions.indexOf(b.condition),gap=Math.abs(grade-other);
+    if(other<0||gap>1) continue;
+    const edition=normalize(fields.edition)===normalize(b.edition);
+    const campus=normalize(fields.college)===normalize(b.college);
+    const distance=gap*2+(edition?0:3)+(campus?0:1);
+    let adjusted=b.price*conditionGuide[fields.condition]/conditionGuide[b.condition];
+    if(amount&&b.newPrice) {
+      const ratio=amount/b.newPrice;
+      if(ratio<0.5||ratio>2) continue;
+      adjusted*=ratio;
+    }
+    if(adjusted>99999||(amount&&adjusted>amount)) continue;
+    candidates.push({distance,adjusted});
+  }
+  if(candidates.length<3) return null;
+  const nearest=candidates.sort((a,b)=>a.distance-b.distance).slice(0,5);
+  const values=nearest.map(c=>c.adjusted).sort((a,b)=>a-b);
+  const mid=Math.floor(values.length/2);
+  const median=values.length%2?values[mid]:(values[mid-1]+values[mid])/2;
+  return {price:Math.max(1,Math.round(median)),count:nearest.length};
+}
+
+function priceHint() {
+  const form=$('#details'),hint=$('#price-guide');
+  if(hint.hidden) return;
+  const amount=form.elements.newPrice.valueAsNumber;
+  const percent=conditionGuide[form.elements.condition.value];
+  const estimate=comparablePrice(books,Object.fromEntries(new FormData(form)));
+  if(!form.elements.newPrice.validity.valid) {
+    hint.textContent='Use a whole new-copy price between 1 and 99,999 rupees.';
+    return;
+  }
+  if(!estimate&&(!percent||!amount)) {
+    hint.textContent='Enter the title, author and condition to check similar copies. Add a new-copy price for a condition estimate.';
+    return;
+  }
+  const price=estimate?.price??Math.max(1,Math.round(amount*percent/100));
+  const basis=estimate
+    ?`Based on asking prices from ${estimate.count} similar completed listings, adjusted for condition. Final payments are unknown.`
+    :`Too few comparable copies. Condition guide uses ${percent}% of ${money(amount)}, rounded to whole rupees.`;
+  hint.innerHTML=`<span>Suggested price <strong>${money(price)}</strong><br>${basis}</span>
+    ${btn('Use '+money(price),'use-price','secondary',`data-n="${price}"`)}`;
+}
+
+function updateListingType() {
+  const form=$('#details'),type=form.elements.listingType.value;
+  const sale=type==='sale',exchange=type==='exchange';
+  for(const name of ['price','newPrice']) {
+    const input=form.elements[name];
+    input.disabled=!sale;
+    input.closest('label').hidden=!sale;
+  }
+  form.elements.wanted.disabled=!exchange;
+  form.elements.wanted.required=exchange;
+  form.querySelector('[data-exchange]').hidden=!exchange;
+  form.querySelector('[data-donation]').hidden=type!=='donation';
+  $('#price-guide').hidden=!sale;
+  priceHint();
 }
