@@ -1,6 +1,6 @@
 # BookLoop credits
 
-BookLoop was built for AWS Winter Hacks with coding assistance from OpenAI Codex. The browser interface, line icons, SVG mark and winter illustration are original project work. The app uses local image checks for brightness and sharpness. It does not generate book photos or grade condition with AI.
+BookLoop was built for AWS Winter Hacks with coding assistance from OpenAI Codex and Claude Code. The browser interface, line icons, SVG mark and winter illustration are original project work. The app uses local image checks for brightness and sharpness. It does not generate book photos or grade condition with AI.
 
 ## Included fonts
 

@@ -235,6 +235,8 @@ async function checkActivity() {
     const previous=new Map(before.flatMap(b=>b.requests.map(r=>[r.id,r.status])));
     const changes=latest.flatMap(b=>b.requests.filter(r=>r.id&&previous.get(r.id)!==r.status)
       .map(r=>({b,r})));
+    const asked=items=>new Set(items.flatMap(b=>b.requests.filter(r=>r.proposal&&r.proposal.by!==roleOf(b)).map(r=>r.id+JSON.stringify(r.proposal))));
+    const earlier=asked(before),newTime=[...asked(latest)].some(key=>!earlier.has(key));
     books=latest;
     if(page==='activity'||page==='saved') render();
     else {
@@ -243,6 +245,7 @@ async function checkActivity() {
       else { filters.college='';render(); }
     }
     if(incoming) tell('New message - '+incoming.title);
+    else if(newTime) tell('New time suggested');
     else if(matched) tell((matched.testOnly?'Demo wishlist match - ':'Wishlist match - ')+matched.title);
     else if(changes.length) {
       const {b,r}=changes[0];
@@ -264,7 +267,7 @@ function searchWords(value) {
 
 function matchesBook(book,terms) {
   if(!terms.length) return true;
-  const fields=[book.title,book.author,book.branch,book.college,book.edition].filter(Boolean);
+  const fields=[book.title,book.author,book.branch,book.college,book.edition,book.course,book.semester&&'Semester '+book.semester,...(book.items||[])].filter(Boolean);
   const words=fields.flatMap(searchWords);
   // Recognise common course initials, including titles like Data Structures and Algorithms.
   const initials=fields.slice(0,2).map(field=>searchWords(field)
@@ -338,7 +341,7 @@ let alerts=[],testPollUntil=0;
 function availableMatches(alert,items=books) {
   const words=searchWords(alert.query);
   const candidates=alert.preview?[alert.preview,...items]:items;
-  return candidates.filter(b=>!b.demo&&!b.sample&&!b.mine&&b.status==='available'
+  return candidates.filter(b=>!b.demo&&!b.sample&&!b.mine&&!b.hidden&&b.status==='available'
     &&(!alert.campus||b.college.toLowerCase()===alert.campus.toLowerCase())
     &&(!alert.kind||b.listingType===alert.kind)
     &&(!alert.maximum||b.price<=alert.maximum)&&matchesBook(b,words));
@@ -371,7 +374,7 @@ function newAlert() {
     <label>Offer type<select name="kind">${option('','All offers',filters.listingType)}
       ${Object.entries(listingTypes).map(([k,v])=>option(k,v,filters.listingType)).join('')}</select></label>
     <label>Maximum price in rupees (optional)<input type="number" name="maximum" min="1" max="99999" value="${esc(filters.max)}"></label>
-    <p class="help">Your account can have up to 12 alerts. Current matches appear immediately under Saved. No email is sent.</p>
+    <p class="help">Your account can have up to 12 alerts. Current matches appear immediately under Saved. ${accountInfo?.email?'New matches are also emailed to you.':mailAvailable?'Turn on email alerts in your account to get them by email.':'No email is sent.'}</p>
     <button class="btn primary">Create alert</button></form>`);
 }
 async function saveAlert(data) {

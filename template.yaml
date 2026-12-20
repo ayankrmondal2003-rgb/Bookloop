@@ -1,7 +1,20 @@
 AWSTemplateFormatVersion: '2010-09-09'
 Transform: AWS::Serverless-2016-10-31
 Description: BookLoop public Sydney release - new empty stack only
+Parameters:
+  MailFrom:
+    Type: String
+    Default: ''
+    Description: Optional sender address already verified in Amazon SES. Leave empty to keep email alerts off.
+Conditions:
+  HasMail: !Not [!Equals [!Ref MailFrom, '']]
 Resources:
+  Moderators:
+    Type: AWS::Cognito::UserPoolGroup
+    Properties:
+      GroupName: moderators
+      Description: Can review reported listings
+      UserPoolId: !Ref Accounts
   Accounts:
     Type: AWS::Cognito::UserPool
     Properties:
@@ -116,6 +129,7 @@ Resources:
                 Action:
                   - dynamodb:GetItem
                   - dynamodb:PutItem
+                  - dynamodb:DeleteItem
                   - dynamodb:Scan
                 Resource: !GetAtt Catalog.Arn
               - Sid: PhotosAndUploadRollback
@@ -125,6 +139,15 @@ Resources:
                   - s3:PutObject
                   - s3:DeleteObject
                 Resource: !Sub '${Photos.Arn}/photos/*'
+              - !If
+                - HasMail
+                - Sid: EmailAlerts
+                  Effect: Allow
+                  Action: ses:SendEmail
+                  Resource: !Sub 'arn:${AWS::Partition}:ses:${AWS::Region}:${AWS::AccountId}:*'
+                  Condition:
+                    StringEquals: {'ses:FromAddress': !Ref MailFrom}
+                - !Ref AWS::NoValue
               - Sid: Logs
                 Effect: Allow
                 Action:
@@ -170,6 +193,7 @@ Resources:
           CLIENT_ID: !Ref BrowserClient
           ISSUER: !Sub 'https://cognito-idp.${AWS::Region}.amazonaws.com/${Accounts}'
           LIMITS_TABLE: !Ref Limits
+          MAIL_FROM: !Ref MailFrom
       Events:
         Home:
           Type: HttpApi

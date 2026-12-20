@@ -7,7 +7,7 @@ const option=(value,label,current)=>`<option value="${esc(value)}" ${value===cur
 const btn=(label,action,cls='primary',attributes='')=>`<button type="button" class="btn ${cls}" data-do="${action}" ${attributes}>${label}</button>`;
 const modeName=()=>({local:'Local demo',aws:'Public · AWS'}[mode]);
 let books=[], saved=[], page='browse', active, tab='selling', busy=false, draft=null, noticeTimer;
-const defaults=()=>({q:'',kind:'',listingType:'',college:'',condition:'',max:'',sort:'Newest first'});
+const defaults=()=>({q:'',kind:'',listingType:'',college:'',condition:'',course:'',semester:'',max:'',sort:'Newest first'});
 let filters=defaults();
 const imageUrls=new Map();
 
@@ -76,13 +76,13 @@ function switchProfile() {
 function profile() {
   if(mode==='aws'&&!token) return gate();
   modal(modeName(),mode==='aws'?`<p>Signed in for up to 30 minutes. Bookmarks stay on this browser. Sign out before leaving a shared computer.</p>
-    ${btn('Sign out','leave','secondary full')}`:
+    ${btn('Sign out','leave','secondary full')}${accountPanel()}`:
     `<p>You’re using BookLoop as <b>${students[user]}</b>. Both demo students can sell and buy books. Switch students to try the other side of a pickup.</p>
     <div class="note">Listings and photos stay on the local Python server.</div>
-    ${btn(icon('switch')+' Switch to '+students[1-user],'switch','primary full')}`);
+    ${btn(icon('switch')+' Switch to '+students[1-user],'switch','primary full')}${accountPanel()}`);
 }
 function header() {
-  const inbound=books.some(b=>b.requests.some(r=>r.unread||(b.mine&&r.status==='pending'&&future(r))));
+  const inbound=books.some(b=>b.requests.some(r=>r.unread||(r.proposal&&r.proposal.by!==roleOf(b))||(b.mine&&r.status==='pending'&&future(r))));
   const fresh=newMatches().size;
   $('#header').innerHTML=`<div class="wrap bar">
     <button data-do="browse" class="brand"><img width="36" height="34" alt="" src="art/mark.svg">BookLoop</button>
@@ -92,7 +92,7 @@ function header() {
     <button class="profile" data-do="profile"><span class="avatar">${mode==='aws'?icon('shield'):students[user][0]}</span>
       <span><small>${modeName()}</small>${mode==='aws'?(token?'Account':'Sign in'):students[user]}</span>${icon('down',15)}</button>
   </div>`;
-  $('#footer').innerHTML=`<span>${icon('book',17)} BookLoop · Winter Book Swap</span><span>${modeName()} · ${mode==='aws'||demoCatalog.length?'Campus pickup only':'Local pickup practice'}</span>`;
+  $('#footer').innerHTML=`<span>${icon('book',17)} BookLoop · Winter Book Swap</span><span class="foot-prefs">${preferenceControls()}</span><span>${modeName()} · ${mode==='aws'||demoCatalog.length?'Campus pickup only':'Local pickup practice'}</span>`;
 }
 function campuses(includeDemo=true){return [...new Set(books.filter(b=>b.status!=='withdrawn'&&(includeDemo||!b.demo)).map(b=>b.college))].sort();}
 function banner() {
@@ -129,16 +129,18 @@ function render() {
 }
 function grid() {
   const keyword=filters.q.trim(),terms=searchWords(keyword);
-  let filtered=books.filter(b=>(page==='saved'?saved.includes(b.id)&&b.status!=='withdrawn':b.status==='available')
+  let filtered=books.filter(b=>(page==='saved'?saved.includes(b.id)&&b.status!=='withdrawn':b.status==='available'&&!b.hidden)
     &&(!filters.listingType||(b.listingType||'sale')===filters.listingType)
     &&(!filters.kind||(filters.kind==='demo')===!!b.demo)
     &&matchesBook(b,terms)
     &&(!filters.college||b.college===filters.college)
     &&(!filters.condition||b.condition===filters.condition)
+    &&(!filters.course||(b.course||'').toLowerCase()===filters.course.toLowerCase())
+    &&(!filters.semester||b.semester===Number(filters.semester))
     &&(!filters.max||b.price<=Number(filters.max)));
   if(filters.sort!=='Newest first') filtered.sort((a,b)=>(a.price-b.price)*(filters.sort==='Lowest price'?1:-1));
   $('#count').textContent=filtered.length;
-  const applied=[listingTypes[filters.listingType],filters.condition,filters.max?'Up to '+money(filters.max):''].filter(Boolean);
+  const applied=[listingTypes[filters.listingType],filters.condition,filters.course,filters.semester?'Semester '+filters.semester:'',filters.max?'Up to '+money(filters.max):''].filter(Boolean);
   $('#applied').innerHTML=applied.length?`<div class="applied">${esc(applied.join(' · '))}${btn('Clear filters','reset','text')}</div>`:'';
   const empty=page==='saved'&&!saved.length?'Save a book with the bookmark icon to find it here.':keyword||filters.kind||filters.college||applied.length?'No books match those filters.':'No available books yet. List the first one on your campus.';
   $('#grid').innerHTML=filtered.length?`<div class="cards">${filtered.map(card).join('')}</div>`:
@@ -164,7 +166,7 @@ function card(b) {
       <span class="info">
         <span class="row baseline"><strong class="title">${esc(b.title)}</strong><strong class="price">${priceLabel(b)}</strong></span>
         <span class="author">${esc(b.author)} · ${esc(edition(b))}</span>
-        <span class="location">${icon('pin',15)}${esc(b.college)}</span>
+        <span class="location">${icon('pin',15)}${esc(b.college)}</span>${tags(b)}
         ${b.status==='completed'?'<span class="condition c2">Handed over</span>':b.status==='reserved'?'<span class="condition c2">Reserved</span>':badge(b)}
       </span>
     </button>${bookmark(b)}</article>`;
@@ -176,6 +178,8 @@ function showFilters() {
     ${conditions.map(c=>option(c,c,filters.condition)).join('')}</select></label>
     <label>Offer type<select name="listingType">${option('','All offers',filters.listingType)}
     ${Object.entries(listingTypes).map(([k,v])=>option(k,v,filters.listingType)).join('')}</select></label>
+    <div class="pair"><label>Course<select name="course">${option('','Any course',filters.course)}${courseList().map(c=>option(c,c,filters.course)).join('')}</select></label>
+    <label>Semester<select name="semester">${semesterOptions(filters.semester,'Any semester')}</select></label></div>
     <label>Maximum price (₹)<input name="max" type="number" inputmode="numeric" placeholder="Any price" min="1" max="99999" value="${esc(filters.max)}"></label>
     <div class="actions">${btn('Reset','reset','text')}<button class="btn primary">Apply filters</button></div>
   </form>`);
@@ -217,13 +221,16 @@ function requestBlock(b,r) {
     <span class="location">${icon('clock',16)}${when(r)}</span>
     ${b.demo?'<span>Practice only. No in-person meeting.</span>':''}
     ${r.offered?offerTerms(b,r):''}
-    ${b.mine?reputation('Buyer',r.buyerRating):''}
+    ${b.mine?collegeBadge(r.collegeEmail,'Buyer')+reputation('Buyer',r.buyerRating):''}
+    ${askedPrice(b,r)}
+    ${rescheduleBlock(b,r)}
     ${handoverButton(b,r)}
     ${chatButton(b,r)}
     ${ratingControl(b,r)}
     ${!b.demo&&!b.mine&&b.status==='available'&&!activeRequest(r)?'<p class="help">This copy is available to request again.</p>':''}
     ${!b.demo&&b.status!=='withdrawn'&&(r.status==='accepted'||(!b.mine&&pending))?btn(r.status==='accepted'?'Cancel pickup':'Cancel request','cancel','text',`data-id="${b.id}" data-request="${r.id}"`):''}
     ${b.mine&&pending?btn(b.demo?'Accept demo request':'Accept pickup','accept','primary',`data-id="${b.id}" data-request="${r.id}"`):''}
+    ${serverBook(b)&&r.status!=='declined'&&(!pending||b.mine)?btn('Report '+(b.mine?'buyer':'seller'),'report','text',`data-id="${b.id}" data-request="${r.id}"`):''}
   </div>`;
 }
 function activity() {
@@ -234,6 +241,7 @@ function activity() {
   const offers=dashboard?dashboard.items:buying;
   return `<section class="activity">
     <div class="toolbar"><h1>My activity</h1>${btn(icon('refresh',17)+' Refresh','refresh','secondary')}</div>
+    ${accountInfo?.blocked?'<p class="warning">This account is blocked after a review. You can still cancel pickups or delete the account.</p>':''}
     ${impactSummary()}
     <div class="tabs">${[['selling','Selling',selling],['buying','Buying',buying]].map(([id,name,items])=>btn(name+' ('+items.length+')',id,tab===id?'selected':'')).join('')}</div>
     ${dashboard?.html||''}
@@ -243,7 +251,7 @@ function activity() {
         <strong>${esc(b.title)} · ${priceLabel(b)}</strong><span>${esc(b.college)}</span></span></div>`:`<button class="offer-head" data-do="detail" data-id="${b.id}">${imageFor(b)}
         <span><span class="eyebrow">${b.demo?'Demo · Practice only':b.status==='completed'?'Handed over':b.status==='reserved'?'Reserved':'Available'}</span>
         <strong>${esc(b.title)} · ${priceLabel(b)}</strong><span>${esc(b.college)}</span></span>${icon('right')}</button>`}
-      ${b.requests.length?b.requests.map(r=>requestBlock(b,r)).join(''):'<p>No pickup requests yet.</p>'}
+      ${hiddenNote(b)}${b.requests.length?b.requests.map(r=>requestBlock(b,r)).join(''):'<p>No pickup requests yet.</p>'}
     </article>`).join(''):`<div class="empty">${icon('bag',38)}
       <h3>${tab==='selling'?'No books listed yet':'No pickup requests yet'}</h3>
       ${tab==='selling'?btn('List a book','sell'):btn('Browse books','browse')}</div>`}
@@ -268,7 +276,7 @@ function detail(b,i=0) {
     </div></div>`,'wide');
     return;
   }
-  const canBuy=!b.mine&&b.status==='available'&&!b.requests.some(activeRequest);
+  const canBuy=!b.mine&&!b.hidden&&b.status==='available'&&!b.requests.some(activeRequest);
   modal('Book details',`<div class="details">
     <div class="gallery"><button class="frame" data-do="zoom" data-n="${i}" aria-label="Enlarge photo">${imageFor(b,i)}${icon('zoom')}</button>
     <div class="thumbs">${b.photos.map((_,n)=>`<button class="${i===n?'chosen':''}" data-do="photo" data-n="${n}" aria-label="${views[n][0]}">${imageFor(b,n)}</button>`).join('')}</div>
@@ -277,12 +285,14 @@ function detail(b,i=0) {
     <div class="row">${badge(b)}${bookmark(b)}</div>
     <h2>${esc(b.title)}</h2><p>${esc(b.author)} · ${esc(edition(b))}</p>
     <h3 class="price">${priceLabel(b)}</h3><p class="location">${icon('pin',17)}${esc(b.college)}</p>
-    ${reputation('Seller',b.sellerRating)}
+    ${tags(b)}${collegeBadge(b.collegeEmail,'Seller')}${reputation('Seller',b.sellerRating)}${hiddenNote(b)}
     ${b.requests.some(r=>r.offered)?'':offerTerms(b)}
+    ${setList(b)}
     ${b.notes?`<h4>Seller’s notes</h4><p class="notes">${esc(b.notes)}</p>`:''}
     ${b.requests.map(r=>requestBlock(b,r)).join('')}
     ${canBuy?`${btn('Request campus pickup','request','primary full')}${!b.listingType||b.listingType==='sale'?'<p class="caption">Inspect the book and pay in person.</p>':''}`:
       b.mine?btn('View my listings','selling','secondary full')+(mode!=='aws'?'':b.status==='reserved'?'<p class="caption">Cancel the confirmed pickup before withdrawing this listing.</p>':btn('Withdraw listing','withdraw','text full')):!b.requests.length?(b.status==='completed'?'<h4>Handed over</h4>':'<h4>Reserved</h4>'):''}
+    ${listingTools(b)}
     </div></div>`,'wide');
 }
 function requestForm() {
@@ -355,9 +365,9 @@ async function cognito(operation,data) {
   const res=await fetch('https://cognito-idp.ap-southeast-2.amazonaws.com/',{
     method:'POST',redirect:'error',credentials:'omit',
     headers:{'Content-Type':'application/x-amz-json-1.1','X-Amz-Target':'AWSCognitoIdentityProviderService.'+operation},
-    body:JSON.stringify({ClientId:clientId,...data})
+    body:JSON.stringify(operation==='DeleteUser'?data:{ClientId:clientId,...data})
   });
-  const output=await res.json();
+  const output=await res.json().catch(()=>({})); // DeleteUser returns no body.
   if(!res.ok) throw Object.assign(new Error('Check your email, password or code. If needed, wait before retrying.'),{kind:output.__type});
   return output;
 }
@@ -443,11 +453,12 @@ document.addEventListener('submit',async e=>{
         }
         await transact(e.submitter,()=>requestBook(active,data),'Request sent',
           'Check My activity for the seller’s response. Your proposed pickup is '+when(data)+'.','buying'); break;
+      default: await extraSubmit(form,data,e.submitter);
     }
   } catch(error) { warn(error); }
 });
 document.addEventListener('input',e=>{
-  if(e.target.matches('#details [name=listingType]')) updateListingType();
+  if(e.target.matches('#details [name=listingType],#details [name=bundle]')) updateListingType();
   if(e.target.closest('#details')&&['price','newPrice','condition','title','author','college','edition'].includes(e.target.name)) priceHint();
   if(e.target.type==='search'){filters.q=e.target.value; grid();}
   if(e.target.closest('#details')&&draft) draft.fields=Object.fromEntries(new FormData($('#details')));
@@ -476,7 +487,7 @@ document.addEventListener('click',async e=>{
   const {do:action,id,n,request}=button.dataset;
   const b=id?books.find(b=>b.id===id):active;
   try {
-    if(mode==='aws'&&!token&&['sell','request','activity','accept','confirm','cancel','cancel-confirm','publish','withdraw'].includes(action)) return gate();
+    if(mode==='aws'&&!token&&['sell','request','activity','accept','confirm','cancel','cancel-confirm','publish','withdraw','edit','report','reschedule'].includes(action)) return gate();
     switch(action) {
       case 'login': case 'signup': case 'forgot': gate(action); break;
       case 'resend': await accountForm('resend',{email:$('#account [name=email]').value}); break;
@@ -549,7 +560,7 @@ document.addEventListener('click',async e=>{
         }
         await transact(button,()=>acceptRequest(active,request),'Pickup confirmed',
         'This copy is reserved. You and the buyer can find the meeting details in My activity.','selling'); break;
-      default: await sellAction(action,button,Number(n));
+      default: if(!await extraAction(action,button,b,request)) await sellAction(action,button,Number(n));
     }
   } catch(error){warn(error);}
 });
@@ -557,6 +568,8 @@ async function start() {
   try {
     await configure();
     await refresh();
+    openLinkedBook();
+    enableOfflineShell();
   } catch(e) {
     if(e.code===401) return start();
     $('#main').innerHTML=`<div class="empty"><h2>BookLoop couldn’t open</h2><p>${esc(e.message)}</p>

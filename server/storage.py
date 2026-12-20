@@ -14,6 +14,8 @@ class Conflict(Exception):
 
 class LocalStore:
     mode = "local"
+    email = True
+    site = ""
 
     def __init__(self, directory):
         path = Path(directory)
@@ -26,6 +28,9 @@ class LocalStore:
                 );
                 CREATE TABLE IF NOT EXISTS photos (
                     name TEXT PRIMARY KEY, body BLOB NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS outbox (
+                    at TEXT DEFAULT CURRENT_TIMESTAMP, address TEXT, subject TEXT, body TEXT
                 );
             """)
 
@@ -69,6 +74,24 @@ class LocalStore:
             if not changed.rowcount:
                 raise Conflict
 
+    def preferences(self):
+        with self.connect() as db:
+            return [json.loads(row[0]) for row in db.execute("SELECT doc FROM books WHERE id LIKE 'wishes:%'")]
+
+    def delete(self, record_id, photos=()):
+        with self.connect() as db:
+            db.execute("DELETE FROM books WHERE id = ?", (record_id,))
+            db.executemany("DELETE FROM photos WHERE name = ?", [(name,) for name in photos])
+
+    def delete_photo(self, name):
+        with self.connect() as db:
+            db.execute("DELETE FROM photos WHERE name = ?", (name,))
+
+    def mail(self, address, subject, body):
+        # Nothing leaves this computer. Messages are kept for inspection.
+        with self.connect() as db:
+            db.execute("INSERT INTO outbox (address, subject, body) VALUES (?, ?, ?)", (address, subject, body))
+
     def photo(self, name):
         with self.connect() as db:
             row = db.execute("SELECT body FROM photos WHERE name = ?", (name,)).fetchone()
@@ -78,6 +101,7 @@ class LocalStore:
 class AwsStore:
     """All operations use the Lambda execution role. No SDK is needed locally."""
     mode = "aws"
+    site = ""
 
     def __init__(self):
         import boto3
@@ -86,6 +110,10 @@ class AwsStore:
         self.limits = boto3.resource("dynamodb").Table(os.environ["LIMITS_TABLE"])
         self.bucket = os.environ["BUCKET_NAME"]
         self.s3 = boto3.client("s3")
+        # Email stays off until the operator verifies a sender in Amazon SES.
+        self.sender = os.environ.get("MAIL_FROM", "")
+        self.email = bool(self.sender)
+        self.ses = boto3.client("sesv2") if self.email else None
 
     def allow(self, subject, action, maximum, permanent=False):
         hour = int(time.time()) // 3600
@@ -130,9 +158,29 @@ class AwsStore:
         )
 
     def all(self):
+        return self.scan("NOT begins_with(id, :wishlist)")
+
+    def preferences(self):
+        return self.scan("begins_with(id, :wishlist)")
+
+    def delete(self, record_id, photos=()):
+        for name in photos:
+            self.delete_photo(name)
+        self.table.delete_item(Key={"id": record_id})
+
+    def delete_photo(self, name):
+        self.s3.delete_object(Bucket=self.bucket, Key=name)
+
+    def mail(self, address, subject, body):
+        self.ses.send_email(
+            FromEmailAddress=self.sender, Destination={"ToAddresses": [address]},
+            Content={"Simple": {"Subject": {"Data": subject, "Charset": "UTF-8"},
+                                "Body": {"Text": {"Data": body, "Charset": "UTF-8"}}}})
+
+    def scan(self, condition):
         # For a bounded catalog. Follow DynamoDB's 1 MB response boundaries.
         options = {"ConsistentRead": True, "ProjectionExpression": "doc",
-                   "FilterExpression": "NOT begins_with(id, :wishlist)",
+                   "FilterExpression": condition,
                    "ExpressionAttributeValues": {":wishlist": "wishes:"}}
         books = []
         while True:

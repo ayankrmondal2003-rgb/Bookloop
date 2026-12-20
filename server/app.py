@@ -27,6 +27,11 @@ MAX_PIXELS = 12_000_000
 PLACES = ("Library entrance", "Student centre", "Main gate")
 TIMES = ("10:00", "13:00", "16:00")
 CONDITIONS = ("Like new", "Good", "Fair", "Well worn")
+REASONS = ("Fake or misleading", "Wrong or copied photos", "Offensive or personal content",
+           "Not a textbook", "Did not turn up", "Unsafe behaviour")
+HIDE_AFTER = 3  # Separate accounts that must report a listing before it is hidden for review.
+GONE = "deleted"  # Replaces the identifier of someone who deleted their account.
+COLLEGE_DOMAIN = re.compile(r"(?:^|\.)(?:edu|(?:ac|edu)\.[a-z]{2})$")
 CONTACT = re.compile(
     r"@|(?:https?://|www\.|wa\.me/|t\.me/|mailto:|tel:)|(?:\d[\s.()+-]*){9,}", re.I
 )
@@ -46,6 +51,7 @@ MIME = {
     ".svg": "image/svg+xml", ".ttf": "font/ttf", ".woff2": "font/woff2",
     ".png": "image/png", ".jpg": "image/jpeg", ".webp": "image/webp",
     ".ico": "image/x-icon", ".json": "application/json",
+    ".webmanifest": "application/manifest+json",
 }
 HEADERS = {
     "X-Content-Type-Options": "nosniff",
@@ -114,6 +120,82 @@ def account(claims):
             or not claims.get("sub") or int(claims.get("exp", 0)) <= time.time()):
         raise Problem(401, "Sign in with a verified email.")
     return hashlib.sha256((claims["iss"] + ":" + claims["sub"]).encode()).hexdigest()
+
+
+def claimed_email(claims):
+    return str((claims or {}).get("email", "")).strip().lower()
+
+
+def college_email(claims):
+    # Shows that an institution issued the address, not that the person is enrolled now.
+    return bool(COLLEGE_DOMAIN.search(claimed_email(claims).rpartition("@")[2]))
+
+
+def moderator(store, claims):
+    # API Gateway passes the Cognito groups claim as text such as "[moderators]".
+    return store.mode == "local" or "moderators" in re.findall(
+        r"[\w-]+", str((claims or {}).get("cognito:groups", "")))
+
+
+def preferences(store, user):
+    record, version = store.get("wishes:" + user)
+    return record or {"id": "wishes:" + user, "alerts": []}, version
+
+
+def require_active(store, user):
+    if preferences(store, user)[0].get("blocked"):
+        raise Problem(403, "This account is blocked after a review. You can still cancel pickups or delete the account.")
+
+
+def notify(store, user, subject, message):
+    """Send an opt-in email. A mail problem must never undo the action that caused it."""
+    if not store.email or user == GONE:
+        return
+    try:
+        address = preferences(store, user)[0].get("email")
+        if not address or (store.mode == "aws" and not store.allow(user, "mail", 20)):
+            return
+        store.mail(address, "BookLoop: " + subject, "\n\n".join([
+            message, *([f"Open BookLoop: {store.site}/"] if store.site else []),
+            "Never share your pickup code before you have the book.",
+            "You asked for these emails. Turn them off in your BookLoop account settings."]))
+    except Exception as error:
+        print("Email failed:", type(error).__name__)
+
+
+def words(value):
+    plain = "".join(c for c in unicodedata.normalize("NFKD", str(value)).casefold()
+                    if not unicodedata.combining(c))
+    return re.findall(r"[\w+#]+", plain)
+
+
+def alert_matches(rule, book):
+    if (rule["campus"] and rule["campus"].casefold() != book["college"].casefold()
+            or rule["kind"] and rule["kind"] != book["listingType"]
+            or rule["maximum"] and book["price"] > rule["maximum"]):
+        return False
+    have = words(" ".join([book["title"], book["author"], book["edition"], book["college"],
+                           book.get("course", ""), f"semester {book.get('semester') or ''}", *book.get("items", [])]))
+    initials = ["".join(w[0] for w in words(book[key]) if w not in ("of", "the", "and", "to", "in", "for"))
+                for key in ("title", "author")]
+    wanted = words(rule["query"])
+    return bool(wanted) and all(any(term in word for word in have) or (len(term) > 1 and term in initials)
+                                for term in wanted)
+
+
+def notify_matches(store, book):
+    if not store.email:
+        return
+    try:
+        people = [r["id"].removeprefix("wishes:") for r in store.preferences()
+                  if r.get("email") and r["id"] != "wishes:" + book["owner"]
+                  and any(alert_matches(rule, book) for rule in r["alerts"])]
+    except Exception as error:
+        print("Email failed:", type(error).__name__)
+        return
+    for person in people[:25]:
+        notify(store, person, "a book you want is listed",
+               f"{book['title']} matches one of your wishlist alerts. College: {book['college']}.")
 
 
 def identify(headers):
@@ -188,20 +270,25 @@ def clean_photo(data):
         raise Problem(400, "This photo could not be read. Try another JPEG.") from None
 
 
-def publish(store, user, data):
-    if data.get("demo") or str(data.get("id", "")).startswith("demo-"):
-        raise Problem(400, "Demo books cannot be published as listings.")
-    book = {
-        field: text_field(data, field, limit, optional=(field == "notes"))
-        for field, limit in (("title", 100), ("author", 100), ("edition", 40),
-                             ("college", 100), ("notes", 300))
-    }
+def set_items(book, data):
+    items = data.get("items")
+    if not isinstance(items, list) or not 2 <= len(items) <= 10:
+        raise Problem(400, "List 2 to 10 books in this set, one on each line.")
+    book["items"] = [text_field({"title": item}, "title", 100) for item in items]
+
+
+def set_terms(book, data):
+    """Fields a seller can also correct later."""
+    for field, limit in (("edition", 40), ("notes", 300), ("course", 40)):
+        book[field] = text_field(data, field, limit, optional=field != "edition")
+    semester = data.get("semester", 0)
+    if type(semester) is not int or not 0 <= semester <= 10:
+        raise Problem(400, "Choose a semester from 1 to 10.")
+    book["semester"] = semester
     if data.get("condition") not in CONDITIONS:
         raise Problem(400, "Select the book's actual condition.")
-    kind = data.get("listingType", "sale")
-    if kind not in ("sale", "exchange", "donation"):
-        raise Problem(400, "Choose sale, exchange or donation.")
-    book["listingType"] = kind
+    book["condition"] = data["condition"]
+    kind = book["listingType"]
     if kind == "exchange":
         book["wanted"] = text_field(data, "wanted", 120)
     price = data.get("price") if kind == "sale" else 0
@@ -209,11 +296,27 @@ def publish(store, user, data):
         raise Problem(400, "Only sales can have prices.")
     if kind == "sale" and (type(price) is not int or not 1 <= price <= 99999):
         raise Problem(400, "Enter a whole rupee amount from 1 to 99,999.")
+    book["price"] = price
+    book.pop("newPrice", None)
     if data.get("newPrice") is not None:
         new_price = data["newPrice"]
         if type(new_price) is not int or not 1 <= new_price <= 99999:
             raise Problem(400, "Check the new-copy price.")
         book["newPrice"] = new_price
+
+
+def publish(store, user, data, verified=False):
+    if data.get("demo") or str(data.get("id", "")).startswith("demo-"):
+        raise Problem(400, "Demo books cannot be published as listings.")
+    book = {field: text_field(data, field, 100) for field in ("title", "author", "college")}
+    book["listingType"] = data.get("listingType", "sale")
+    if book["listingType"] not in ("sale", "exchange", "donation"):
+        raise Problem(400, "Choose sale, exchange or donation.")
+    if data.get("items"):
+        set_items(book, data)
+    set_terms(book, data)
+    if verified:
+        book["collegeEmail"] = True
     photos = data.get("photos")
     if not isinstance(photos, list) or len(photos) != 4:
         raise Problem(400, "Provide all four photos.")
@@ -226,7 +329,7 @@ def publish(store, user, data):
     book_id = secrets.token_hex(16)
     book.update(
         id=book_id, owner=user, created=datetime.now(timezone.utc).isoformat(),
-        price=price, condition=data["condition"], status="available", requests=[],
+        status="available", requests=[],
         photos=[f"photos/{book_id}/{i}.jpg" for i in range(4)],
     )
     if store.mode == "aws":
@@ -234,7 +337,255 @@ def publish(store, user, data):
             raise Problem(429, "Catalog capacity reached. Contact the operator.")
         book["public"] = True
     store.publish(book, images)
+    notify_matches(store, book)
     return response(201, {"id": book_id})
+
+
+def edit(store, user, book, version, data):
+    if user != book["owner"]:
+        raise Problem(403, "Only the seller can edit this listing.")
+    if book["status"] != "available":
+        raise Problem(409, "Only an available listing can be edited.")
+    book.setdefault("listingType", "sale")
+    if book.get("items"):
+        set_items(book, data)
+    set_terms(book, data)
+    store.update(book, version)
+    return response(200, {"ok": True})
+
+
+def participant(book, request_id, user):
+    req = next((r for r in book["requests"] if r["id"] == request_id), None)
+    if not req or user not in (book["owner"], req["buyer"]):
+        raise Problem(403, "Only the pickup participants can do this.")
+    return req, "seller" if user == book["owner"] else "buyer"
+
+
+def slot_text(req):
+    return f"{req['place']}, {req['date']} at {req['time']} India time"
+
+
+def reschedule(store, user, book, version, request_id, data):
+    """One person suggests a slot. Nothing changes until the other agrees."""
+    req, role = participant(book, request_id, user)
+    if req["status"] != "accepted" and not chat_open(req):
+        raise Problem(409, "This pickup can no longer be changed.")
+    other = req["buyer"] if role == "seller" else book["owner"]
+    action, proposal = data.get("action"), req.get("proposal")
+    if action == "propose":
+        check_pickup(data)
+        change = {k: data[k] for k in ("place", "date", "time")}
+        if all(req[k] == v for k, v in change.items()):
+            raise Problem(400, "Choose a different place, date or time.")
+        req["proposal"] = {"by": role, **change}
+        subject = "new pickup time suggested"
+        message = f"A new time was suggested for {book['title']}: {slot_text(change)}."
+    elif action in ("accept", "decline") and proposal:
+        if action == "accept":
+            if proposal["by"] == role:
+                raise Problem(403, "Wait for the other person to agree.")
+            if any(data.get(k) != proposal[k] for k in ("place", "date", "time")):
+                raise Problem(409, "The suggested time changed. Refresh and check it again.")
+            check_pickup(proposal)
+            req.update({k: proposal[k] for k in ("place", "date", "time")})
+        del req["proposal"]
+        subject = "new pickup time agreed" if action == "accept" else "pickup time not changed"
+        message = f"{book['title']}: {slot_text(req)}."
+    else:
+        raise Problem(409, "There is no suggested time to answer.")
+    store.update(book, version)
+    notify(store, other, subject, message)
+    return response(200, {"ok": True})
+
+
+def report(store, user, book, version, data):
+    about, req = "listing", None
+    if data.get("request"):
+        req, role = participant(book, data["request"], user)
+        about = "buyer" if role == "seller" else "seller"
+    elif user == book["owner"]:
+        raise Problem(403, "You cannot report your own listing.")
+    if data.get("reason") not in REASONS:
+        raise Problem(400, "Choose a reason.")
+    note = text_field(data, "note", 200, optional=True)
+    reports = book.setdefault("reports", [])
+    if any(r["by"] == user and r["about"] == about and r["open"]
+           and (not req or r.get("request") == req["id"]) for r in reports):
+        raise Problem(409, "You already reported this. A moderator will review it.")
+    if len(reports) >= 50:
+        raise Problem(409, "This listing is already waiting for review.")
+    reports.append({"id": secrets.token_hex(8), "by": user, "about": about, "open": True,
+                    "reason": data["reason"], "note": note,
+                    "at": datetime.now(timezone.utc).isoformat(),
+                    **({"request": req["id"]} if req else {})})
+    if len({r["by"] for r in reports if r["open"] and r["about"] == "listing"}) >= HIDE_AFTER:
+        book["hidden"] = True
+    store.update(book, version)
+    return response(201, {"ok": True})
+
+
+def report_target(book, item):
+    if item["about"] != "buyer":
+        return book["owner"]
+    return next((r["buyer"] for r in book["requests"] if r["id"] == item.get("request")), GONE)
+
+
+def moderate(store, data):
+    action = data.get("action")
+    if action == "list":
+        blocked = {r["id"].removeprefix("wishes:") for r in store.preferences() if r.get("blocked")}
+        result = []
+        for book in store.all():
+            if book.get("owner", GONE) == GONE:
+                continue
+            waiting = [r for r in book.get("reports", []) if r["open"]]
+            if not waiting and not book.get("hidden"):
+                continue
+            # Reporter identities and private chats are not shown to moderators.
+            result.append({
+                **{k: book[k] for k in ("id", "title", "author", "college", "notes", "status")},
+                "hidden": bool(book.get("hidden")), "sellerBlocked": book["owner"] in blocked,
+                "reports": [{**{k: r[k] for k in ("id", "about", "reason", "note", "at")},
+                             "blocked": report_target(book, r) in blocked} for r in waiting]})
+        return response(200, {"items": result})
+    book_id = data.get("book")
+    if not isinstance(book_id, str) or not re.fullmatch("[0-9a-f]{32}", book_id):
+        raise Problem(400, "Choose a listing.")
+    book, version = store.get(book_id)
+    if not book or book.get("owner", GONE) == GONE:
+        raise Problem(404, "Book not found.")
+    if action == "photo":
+        index = data.get("index")
+        if type(index) is not int or not 0 <= index < len(book["photos"]):
+            raise Problem(404, "Photo not found.")
+        image = store.photo(book["photos"][index])
+        if image is None:
+            raise Problem(404, "Photo not found.")
+        return response(200, image, "image/jpeg")
+    item = next((r for r in book.get("reports", []) if r["id"] == data.get("report")), None)
+    if action in ("hide", "restore"):
+        book["hidden"] = action == "hide"
+        for each in book.get("reports", []):
+            if each["about"] == "listing":
+                each["open"] = False
+    elif action == "unblock":
+        person = report_target(book, item) if item else book["owner"]
+        record, seen = preferences(store, person)
+        record.pop("blocked", None)
+        store.update(record, seen)
+        return response(200, {"ok": True})
+    elif action in ("block", "dismiss") and item:
+        person = report_target(book, item)
+        if action == "block":
+            if person == GONE:
+                raise Problem(409, "This account was already deleted.")
+            record, seen = preferences(store, person)
+            record["blocked"] = True
+            store.update(record, seen)
+            for other in store.all():
+                if other.get("owner") == person and other["status"] == "available" and other["id"] != book_id:
+                    change_record(store, other["id"], lambda b: b.update(hidden=True))
+            if person == book["owner"] and book["status"] == "available":
+                book["hidden"] = True
+        item["open"] = False
+    else:
+        raise Problem(404, "Report not found.")
+    store.update(book, version)
+    return response(200, {"ok": True})
+
+
+def change_record(store, record_id, change):
+    """Retry a background change when someone else updates the same record."""
+    for _ in range(5):
+        record, version = store.get(record_id)
+        if not record:
+            return
+        change(record)
+        try:
+            return store.update(record, version)
+        except Conflict:
+            continue
+    raise Conflict
+
+
+def forget(book, user):
+    """Remove one person from a record and keep only what the other person needs."""
+    private = ("messages", "read", "handover", "proposal", "offered")
+    if book.get("owner") == user:
+        for req in book["requests"]:
+            if req["status"] in ("pending", "accepted"):
+                req.update(status="cancelled", cancelledBy="seller")
+            for key in private:
+                req.pop(key, None)
+            req.get("ratings", {}).pop("seller", None)
+        book.update(owner=GONE, public=False, notes="", photos=[], reports=[])
+        book.pop("wanted", None)
+    for req in book["requests"]:
+        if req["buyer"] != user:
+            continue
+        if req["status"] == "accepted" and book.get("status") == "reserved":
+            book["status"] = "available"
+        if req["status"] in ("pending", "accepted"):
+            req.update(status="cancelled", cancelledBy="buyer")
+        for key in private:
+            req.pop(key, None)
+        req.get("ratings", {}).pop("buyer", None)
+        req["buyer"] = GONE
+    for item in book.get("reports", []):
+        if item["by"] == user:
+            item.update(by=GONE, note="")
+
+
+def delete_account(store, user):
+    """Safe to repeat if a connection drops halfway."""
+    for book in store.all():
+        mine = book.get("owner") == user
+        own = [r for r in book["requests"] if r["buyer"] == user]
+        if not (mine or own or any(r["by"] == user for r in book.get("reports", []))):
+            continue
+        photos = book.get("photos", []) if mine else []
+        if mine and all(r["buyer"] == GONE for r in book["requests"]):
+            store.delete(book["id"], photos)
+            continue
+        change_record(store, book["id"], lambda record: forget(record, user))
+        for name in photos:
+            store.delete_photo(name)
+        if mine:
+            for req in book["requests"]:
+                if req["status"] in ("pending", "accepted"):
+                    notify(store, req["buyer"], "pickup cancelled",
+                           f"The seller of {book['title']} closed their account. Your pickup is cancelled.")
+        elif book.get("owner") and any(r["status"] == "accepted" for r in own):
+            notify(store, book["owner"], "pickup cancelled",
+                   f"The buyer cancelled. {book['title']} is available again.")
+    record, version = preferences(store, user)
+    if record.get("blocked"):
+        # Keep only the block, so deleting an account cannot undo a review.
+        store.update({"id": record["id"], "alerts": [], "blocked": True}, version)
+    elif version is not None:
+        store.delete(record["id"])
+
+
+def update_account(store, user, data, claims):
+    action = data.get("action")
+    if action == "email":
+        address = claimed_email(claims)
+        if type(data.get("on")) is not bool:
+            raise Problem(400, "Choose on or off.")
+        if data["on"] and (not store.email or not address):
+            raise Problem(409, "Email alerts are not available here yet.")
+        record, version = preferences(store, user)
+        record.pop("email", None)
+        if data["on"]:
+            record["email"] = address
+        store.update(record, version)
+        return response(200, {"email": data["on"]})
+    if action == "delete":
+        if data.get("confirm") != "DELETE":
+            raise Problem(400, "Type DELETE to confirm.")
+        delete_account(store, user)
+        return response(200, {"ok": True})
+    raise Problem(400, "Unknown account action.")
 
 
 def alert_views(record):
@@ -346,7 +697,7 @@ def rating_summaries(books):
             if req["status"] != "completed":
                 continue
             for role, person in (("seller", book["owner"]), ("buyer", req["buyer"])):
-                if role in req.get("ratings", {}):
+                if person != GONE and role in req.get("ratings", {}):
                     values = totals.setdefault((role, person), [])
                     values.append(req["ratings"][role])
     return {key: {"count": len(v), "average": round(sum(v) / len(v), 1)}
@@ -382,6 +733,9 @@ def view(book, user, scores):
     result["listingType"] = book.get("listingType", "sale")
     if "wanted" in book:
         result["wanted"] = book["wanted"]
+    for key in ("items", "course", "semester", "collegeEmail", "hidden"):
+        if book.get(key):
+            result[key] = book[key]
     result["sellerRating"] = scores.get(("seller", book["owner"]))
     result["mine"] = mine
     result["photos"] = [f"/api/books/{book['id']}/photos/{i}" for i in range(4)]
@@ -390,7 +744,8 @@ def view(book, user, scores):
         if not mine and request["buyer"] != user:
             continue
         item = {k: request[k] for k in (
-            "id", "place", "date", "time", "status", "offered", "cancelledBy") if k in request}
+            "id", "place", "date", "time", "status", "offered", "cancelledBy", "proposal",
+            "price", "collegeEmail") if k in request}
         item["buyerRating"] = scores.get(("buyer", request["buyer"]))
         item["myRating"] = request.get("ratings", {}).get("buyer" if mine else "seller")
         role = "seller" if mine else "buyer"
@@ -424,13 +779,18 @@ def cancel(store, user, book, version, request_id):
     if not req or user not in (book["owner"], req["buyer"]):
         raise Problem(403, "Only the pickup participants can cancel.")
     role = "seller" if book["owner"] == user else "buyer"
-    if req["status"] == "accepted" and book["status"] == "reserved":
+    accepted = req["status"] == "accepted" and book["status"] == "reserved"
+    if accepted:
         book["status"] = "available"
     elif req["status"] != "pending" or role != "buyer":
         raise Problem(409, "This pickup can no longer be cancelled.")
     req.pop("handover", None)
+    req.pop("proposal", None)
     req.update(status="cancelled", cancelledBy=role)
     store.update(book, version)
+    if accepted:
+        notify(store, req["buyer"] if role == "seller" else book["owner"], "pickup cancelled",
+               f"The {role} cancelled the pickup for {book['title']}.")
     return response(200, {"ok": True})
 
 
@@ -449,9 +809,12 @@ def check_pickup(data):
         raise Problem(409, "Select a future slot within 30 days, in India time.")
 
 
-def change_request(store, user, book, version, request_id, data):
+def change_request(store, user, book, version, request_id, data, verified=False):
     if book["status"] != "available":
         raise Problem(409, "This book has already been reserved.")
+    if book.get("hidden"):
+        raise Problem(409, "This listing is hidden while a moderator reviews it.")
+    mail = []
     requests = book["requests"]
     if request_id:
         if book["owner"] != user:
@@ -461,10 +824,18 @@ def change_request(store, user, book, version, request_id, data):
             raise Problem(404, "Pickup request not found.")
         if chosen["status"] != "pending":
             raise Problem(409, "This request is no longer open.")
+        if any(k in data and data[k] != chosen[k] for k in ("place", "date", "time")):
+            raise Problem(409, "The pickup time changed. Refresh and check it again.")
         check_pickup(chosen)
         for request in requests:
             if request["status"] == "pending":
                 request["status"] = "accepted" if request is chosen else "declined"
+                request.pop("proposal", None)
+                mail.append(
+                    (request["buyer"], "pickup confirmed", f"Meet for {book['title']}: {slot_text(chosen)}.")
+                    if request is chosen else
+                    (request["buyer"], "book reserved for someone else",
+                     f"The seller accepted another request for {book['title']}."))
         book["status"] = "reserved"
         result = response(200, {"ok": True})
     else:
@@ -483,8 +854,12 @@ def change_request(store, user, book, version, request_id, data):
         new_id = secrets.token_hex(16)
         requests.append({
             "id": new_id, "buyer": user, "status": "pending", "place": data["place"],
-            "date": data["date"], "time": data["time"],
+            "date": data["date"], "time": data["time"], "price": book["price"],
         })
+        if verified:
+            requests[-1]["collegeEmail"] = True
+        mail.append((book["owner"], "new pickup request",
+                     f"A student asked for {book['title']}: {slot_text(requests[-1])}. Reply under My activity."))
         if book.get("listingType") == "exchange":
             requests[-1]["offered"] = text_field(data, "offered", 120)
         if previous and previous.get("messages"):
@@ -495,6 +870,8 @@ def change_request(store, user, book, version, request_id, data):
                 role: max(0, count - dropped) for role, count in previous.get("read", {}).items()}
         result = response(201, {"id": new_id})
     store.update(book, version)
+    for message in mail:
+        notify(store, *message)
     return result
 
 
@@ -599,6 +976,7 @@ def handover(store, user, book_id, request_id, action, data):
                 or not secrets.compare_digest(code, issued["code"])):
             raise Problem(400, "Invalid or expired code. Ask the buyer for a fresh code.")
         del req["handover"]
+        req.pop("proposal", None)
         req["status"] = "completed"
         if not demo:
             book["status"] = "completed"
@@ -611,6 +989,12 @@ def action_limit(path, headers, body):
     """Reading a chat or finishing a pickup must not use up the general allowance."""
     if path.startswith("/api/handover/"):
         return "handover", 40
+    if path == "/api/moderate":
+        return "moderate", 240
+    if path == "/api/account":
+        return "account", 20
+    if path.endswith("/report"):
+        return "report", 10
     if path.endswith("/chat") and len(body) < 200:
         try:
             if read_json(headers, body).get("action") == "read":
@@ -620,9 +1004,15 @@ def action_limit(path, headers, body):
     return "write", 40
 
 
+def listed(store, book):
+    # Cloud records must opt in. Local ones stay listed until their owner is deleted.
+    return book.get("public") is True or (store.mode == "local" and book.get("public") is not False)
+
+
 def dispatch(store, method, path, headers, body, claims=None):
     if method == "GET" and path == "/api/config":
-        config = {"mode": store.mode, "demoCatalog": (WEB / "catalog.json").is_file()}
+        config = {"mode": store.mode, "demoCatalog": (WEB / "catalog.json").is_file(),
+                  "email": store.email}
         if store.mode == "aws":
             config["demoInbox"] = bool(DEMO_ANCHOR)
             config["clientId"] = os.environ["CLIENT_ID"]
@@ -634,6 +1024,8 @@ def dispatch(store, method, path, headers, body, claims=None):
     cloud = store.mode == "aws"
     if not cloud:
         user = identify(headers)
+        # Local students have no email account. Each gets an address in a reserved example domain.
+        claims = {"email": f"student-{user[:6]}@example.ac.in"}
     elif method == "GET" and path != "/api/me":
         user = None
     else:
@@ -645,6 +1037,12 @@ def dispatch(store, method, path, headers, body, claims=None):
     if len(body) > MAX_BODY:
         raise Problem(413, "Request too large.")
     if method == "POST":
+        if path == "/api/account":
+            return update_account(store, user, read_json(headers, body), claims)
+        if path == "/api/moderate":
+            if not moderator(store, claims):
+                raise Problem(403, "Moderators only.")
+            return moderate(store, read_json(headers, body))
         if path == "/api/wishlist":
             return update_wishlist(store, user, read_json(headers, body))
         transfer = re.fullmatch(
@@ -658,33 +1056,42 @@ def dispatch(store, method, path, headers, body, claims=None):
     if path == "/api/books":
         if method == "GET":
             records = store.all()
-            books = sorted((b for b in records if not cloud or b.get("public") is True), key=lambda b: b["created"], reverse=True)
+            books = sorted((b for b in records if listed(store, b)), key=lambda b: b["created"], reverse=True)
             scores = rating_summaries(books)
-            result = {"books": [view(b, user, scores) for b in books]}
-            if cloud and user:
+            result = {"books": [
+                view(b, user, scores) for b in books if not b.get("hidden")
+                or user and user in (b["owner"], *(r["buyer"] for r in b["requests"]))]}
+            if user:
                 result["books"] += [
                     withdrawn_view(b, user) for b in records
-                    if b.get("owner") and b.get("public") is not True
+                    if b.get("owner") and not listed(store, b)
                     and any(r["buyer"] == user for r in b["requests"])]
             if user:
-                preferences, _ = store.get("wishes:" + user)
-                result["alerts"] = alert_views(preferences) if preferences else []
+                own, _ = preferences(store, user)
+                result["alerts"] = alert_views(own)
+                result["account"] = {
+                    "email": bool(own.get("email")), "address": claimed_email(claims),
+                    "collegeEmail": college_email(claims), "blocked": bool(own.get("blocked"))}
+                if moderator(store, claims):
+                    result["account"]["reports"] = sum(
+                        r["open"] for b in records for r in b.get("reports", []))
             if cloud and user and DEMO_ANCHOR:
                 owner = demo_owner(store)
                 if owner:
                     result["demoInbox"] = demo_inbox(records, user, owner)
             return response(200, result)
         if method == "POST":
-            return publish(store, user, read_json(headers, body))
+            require_active(store, user)
+            return publish(store, user, read_json(headers, body), college_email(claims))
     match = re.fullmatch(
-        r"/api/books/([0-9a-f]{32})/(?:withdraw|photos/([0-3])|requests(?:/([0-9a-f]{32})/(?:accept|rate|chat|cancel))?)",
+        r"/api/books/([0-9a-f]{32})/(?:withdraw|edit|report|photos/([0-3])|requests(?:/([0-9a-f]{32})/(?:accept|rate|chat|cancel|reschedule))?)",
         path,
     )
     if not match:
         raise Problem(404, "Route not found.")
     book_id, index, request_id = match.groups()
     book, version = store.get(book_id)
-    if not book or (cloud and book.get("public") is not True):
+    if not book or not listed(store, book):
         raise Problem(404, "Book not found.")
     if path.endswith("/withdraw"):
         if not cloud or method != "POST" or user != book["owner"]:
@@ -698,19 +1105,30 @@ def dispatch(store, method, path, headers, body, claims=None):
         store.update(book, version)
         return response(200, {"ok": True})
     if index is not None and method == "GET":
+        if book.get("hidden"):
+            raise Problem(404, "Photo hidden for review.")
         image = store.photo(book["photos"][int(index)])
         if image is None:
             raise Problem(404, "Photo not found.")
         return response(200, image, "image/jpeg")
     if index is None and method == "POST":
-        if path.endswith("/chat"):
-            return chat(store, user, book, version, request_id, read_json(headers, body))
+        data = read_json(headers, body)
         if path.endswith("/cancel"):
-            read_json(headers, body)
             return cancel(store, user, book, version, request_id)
+        if path.endswith("/chat") and data.get("action") == "read":
+            return chat(store, user, book, version, request_id, data)
+        require_active(store, user)
+        if path.endswith("/chat"):
+            return chat(store, user, book, version, request_id, data)
+        if path.endswith("/edit"):
+            return edit(store, user, book, version, data)
+        if path.endswith("/report"):
+            return report(store, user, book, version, data)
+        if path.endswith("/reschedule"):
+            return reschedule(store, user, book, version, request_id, data)
         if path.endswith("/rate"):
-            return rate(store, user, book, version, request_id, read_json(headers, body))
-        return change_request(store, user, book, version, request_id, read_json(headers, body))
+            return rate(store, user, book, version, request_id, data)
+        return change_request(store, user, book, version, request_id, data, college_email(claims))
     raise Problem(405, "Method not allowed.")
 
 
@@ -737,6 +1155,8 @@ def handler(event, context):
             _aws = AwsStore()
         method = event["requestContext"]["http"]["method"]
         path = event["rawPath"]
+        if event["requestContext"].get("domainName"):
+            _aws.site = "https://" + event["requestContext"]["domainName"]
         body = (event.get("body") or "").encode("utf-8")
         if event.get("isBase64Encoded"):
             body = base64.b64decode(body, validate=True)

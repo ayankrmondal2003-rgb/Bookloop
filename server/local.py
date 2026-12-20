@@ -46,6 +46,7 @@ if __name__ == "__main__":
     db = LocalStore(os.environ.get("BOOKLOOP_DATA", default))
     with Server(("127.0.0.1", int(os.environ.get("PORT", "8000"))), Handler) as http:
         http.store = db
+        db.site = f"http://127.0.0.1:{http.server_port}"
         print(f"Local BookLoop demo at http://127.0.0.1:{http.server_port}", flush=True)
         try:
             http.serve_forever()

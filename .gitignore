@@ -32,3 +32,9 @@
 !/scanner.js
 !/web/features.js
 !/web/NOTICE.txt
+!/web/extras.js
+!/web/prefs.js
+!/web/sw.js
+!/web/manifest.webmanifest
+!/web/art/icon-192.png
+!/web/art/icon-512.png

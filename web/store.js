@@ -17,6 +17,7 @@ function uid() {
   return Array.from(crypto.getRandomValues(new Uint8Array(32)), n=>n.toString(16).padStart(2,'0')).join('');
 }
 let clientId, token='';
+let accountInfo=null, mailAvailable=false;
 function identity() { return mode==='aws'?'public-browser':students[user]; }
 function headers() {
   if(mode==='aws') return token?{Authorization:'Bearer '+token}:{};
@@ -74,6 +75,7 @@ async function simulatePickup(book,details) {
 async function configure() {
   const config=await send('/api/config');
   mode=config.mode;
+  mailAvailable=config.email===true;
   sharedDemo=mode==='aws' && config.demoInbox===true;
   if (config.demoCatalog) {
     try {
@@ -92,7 +94,8 @@ async function configure() {
 }
 
 async function loadBooks() {
-  const {books,demoInbox,alerts=[]}=await send(mode==='aws'&&token?'/api/me':'/api/books');
+  const {books,demoInbox,alerts=[],account=null}=await send(mode==='aws'&&token?'/api/me':'/api/books');
+  accountInfo=account;
   return {books:withDemos(books,demoInbox),alerts};
 }
 async function publish(book) {
@@ -102,9 +105,14 @@ async function requestBook(book,details) {
   if (book.demo) return simulatePickup(book,details);
   return send('/api/books/'+book.id+'/requests',details);
 }
+// The server refuses if the time changed after the seller opened this request.
+function agreedSlot(book,id) {
+  const {place,date,time}=book.requests.find(r=>r.id===id);
+  return {place,date,time};
+}
 async function acceptRequest(book,id) {
   if(book.demo && sharedDemo) return send(`/api/demo/${book.id}/requests/${id}/accept`,{});
-  return send(`/api/books/${book.id}/requests/${id}/accept`,{});
+  return send(`/api/books/${book.id}/requests/${id}/accept`,agreedSlot(book,id));
 }
 async function cancelRequest(book,id) {
   return send(`/api/books/${book.id}/requests/${id}/cancel`,{});

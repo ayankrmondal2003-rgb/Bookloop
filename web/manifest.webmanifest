@@ -1,0 +1,16 @@
+{
+  "id": "/",
+  "name": "BookLoop · Winter Book Swap",
+  "short_name": "BookLoop",
+  "description": "Find used textbooks on campus and arrange a pickup.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#fafbf9",
+  "theme_color": "#14548b",
+  "icons": [
+    {"src": "art/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any"},
+    {"src": "art/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any"},
+    {"src": "art/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable"}
+  ]
+}

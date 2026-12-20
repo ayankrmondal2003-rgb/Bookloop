@@ -6,6 +6,31 @@
 
 BookLoop helps students sell, swap or donate textbooks on campus. Four photos show the actual copy, including notes or damage. Students arrange a daytime meeting in a private pickup chat, inspect the book and confirm the handover with a QR code. Any payment happens in person.
 
+## Added features
+
+| Feature | Where to find it |
+| --- | --- |
+| Sell a set of 2 to 10 books | List a book → What are you listing? |
+| Course and semester | Listing form, Filters and search |
+| Edit a listing | Book details → Edit listing (only before a pickup is confirmed) |
+| Share a book | Book details → Share. Signed-out visitors can open the link |
+| Suggest another pickup time | My activity. The time changes only when both people agree |
+| Report a listing or person | Book details or a pickup request |
+| College email badge | Shown when a verified address ends in `.edu`, `.ac.xx` or `.edu.xx`. It does not prove current enrolment |
+| Email alerts | Account menu. Off until each person turns them on |
+| Delete my account | Account menu. Removes listings, photos, messages and alerts, and cancels open pickups |
+| English, Bengali and Hindi | Account menu or footer. Main labels are translated; longer help text stays in English |
+| Light and dark appearance | Account menu or footer |
+| Install on a phone | Browser menu → Add to Home screen |
+
+A listing reported by three different accounts is hidden until a moderator reviews it. Reporters stay anonymous to the other person and to moderators. In the local demo, both students can open the review screen. Local emails are saved in the local database and never sent.
+
+### Settings the operator must make on AWS
+
+- **Moderators:** add a trusted account to the `moderators` group in the Cognito user pool, then sign in again.
+- **Email:** verify a sender in Amazon SES, request production access and deploy with the `MailFrom` parameter. With no sender, the email option stays hidden.
+- These features need the updated `template.yaml`, which adds permission to delete records and, only with a sender, to send email.
+
 ## Try a wishlist alert
 
 On the live site, sign in and open **Saved > New alert**. Enter a subject such as Engineering and select **Create alert**. Choose **Test alert** next to that rule and leave the page open. Within about 30 seconds, look for the new-match count and a notification. Open the match to clear the private example. Your alert stays active and no book is published.
@@ -97,6 +122,6 @@ For a local package build on Linux or WSL with Python 3.12, GNU Make and SAM CLI
 
 ## Privacy and limits
 
-Sellers approve public sharing before publishing on AWS. Anyone can save visible photos. Keep faces, contact details and private notes out of frame. Withdrawal hides a listing and its photos from new requests. Stored data and downloaded copies may remain.
+Sellers approve public sharing before publishing on AWS. Anyone can save visible photos. Keep faces, contact details and private notes out of frame. Withdrawal hides a listing and its photos from new requests. Deleting an account removes its stored listings, photos and messages. Copies that other people downloaded may remain.
 
-Email verification does not establish campus affiliation. Photo warnings can miss defects. The catalog uses scans and is designed for a small rollout. Broader use would require moderation, reporting, data removal procedures and paginated search.
+Email verification, including the college email badge, does not prove current enrolment. Photo warnings can miss defects. The catalog uses scans and is designed for a small rollout. Broader use would require an active moderation team, a data retention schedule and paginated search.

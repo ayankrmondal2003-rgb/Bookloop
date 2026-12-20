@@ -33,7 +33,7 @@ function capture(index=draft.index,message='') {
     <input hidden id="upload" type="file" accept="image/jpeg,image/png,image/webp,image/heic,image/heif">
     <input hidden id="native" type="file" accept="image/*" capture="environment">
     ${warning?btn('Use after manual review','override','primary full'):photo?btn((complete?'Continue to details':'Next photo')+icon('right',18),complete?'details':'next','primary full'):''}
-    <p class="help">Use your own photos. Keep names and contact details out of view. We check light and focus on this device and remove location metadata.</p>
+    <p class="help">Use your own photos. For a set, show every book in the cover and spine photos. Keep names and contact details out of view. We check light and focus on this device and remove location metadata.</p>
     ${btn('Discard draft','discard','text discard')}`,'seller');
 }
 async function openCamera() {
@@ -82,6 +82,8 @@ function showDetails() {
   modal('Book details',`${steps(1)}
     ${mode==='offline'?'':isbnPanel()}
     <form id="details" class="stack">
+      <label>What are you listing?<select name="bundle">${option('','One book',f.bundle||'')}${option('yes','A set of books',f.bundle)}</select></label>
+      <label data-bundle>Books in this set, one on each line<textarea name="items" rows="4" placeholder="Engineering Mathematics III&#10;Digital Circuits">${esc(bookLines(f.items).join('\n'))}</textarea></label>
       <label>Listing type<select name="listingType">${Object.entries(listingTypes).map(([k,v])=>option(k,v,f.listingType||'sale')).join('')}</select></label>
       <label data-exchange>Book wanted in return<input name="wanted" value="${esc(f.wanted)}" maxlength="120" placeholder="Title, edition and condition"></label>
       <p class="terms" data-donation>Give this book away for free. The recipient will request a campus pickup.</p>
@@ -92,6 +94,9 @@ function showDetails() {
       <label>New-copy price (₹, optional)<input type="number" min="1" max="99999" name="newPrice" value="${esc(f.newPrice)}" placeholder="For estimated savings"></label>
       ${field('college','College','Where can you meet?','list="colleges"')}
       <datalist id="colleges">${campuses(false).map(c=>option(c,c)).join('')}</datalist>
+      <div class="pair"><label>Course (optional)<input name="course" maxlength="40" list="courses" value="${esc(f.course)}" placeholder="e.g. CSE"></label>
+      <label>Semester (optional)<select name="semester">${semesterOptions(f.semester,'Any semester')}</select></label></div>
+      <datalist id="courses">${courseList().map(c=>option(c,c)).join('')}</datalist>
       <label>Condition<select name="condition" required>${option('','Choose the actual condition',f.condition)}${conditions.map(c=>option(c,c,f.condition)).join('')}</select></label>
       <div id="price-guide" aria-live="polite"></div>
       <label>Notes on wear (optional)<textarea name="notes" maxlength="300" rows="3" placeholder="Mention marks, creases or missing pages.">${esc(f.notes)}</textarea></label>
@@ -114,9 +119,12 @@ const overpriced=(price,newPrice)=>Number(newPrice)>0&&Number(price)>Number(newP
 function reviewForm(fields) {
   const clean=Object.fromEntries(Object.entries(fields).map(([k,v])=>[k,v.trim()]));
   if(['title','author','college','edition','condition'].some(k=>!clean[k])) throw new Error('Fill in all required details.');
-  if(Object.entries(clean).some(([k,v])=>k!=='price'&&hasContact(v,!['title','author'].includes(k))))
+  if(Object.entries(clean).some(([k,v])=>!['price','items'].includes(k)&&hasContact(v,!['title','author'].includes(k)))||(clean.bundle&&bookLines(clean.items).some(v=>hasContact(v))))
     throw new Error('Remove phone numbers, email addresses, handles and links.');
   if(clean.listingType==='exchange'&&!clean.wanted) throw new Error('Enter the book you want in return.');
+  if(clean.bundle) clean.items=cleanSet(clean.items);
+  else delete clean.items;
+  clean.semester=Number(clean.semester||0);
   clean.price=Number(clean.price||0);
   if(clean.newPrice) clean.newPrice=Number(clean.newPrice);
   else delete clean.newPrice;
@@ -124,7 +132,7 @@ function reviewForm(fields) {
   modal('Review listing',`${steps(2)}
     <div class="review-images">${draft.photos.map((p,i)=>`<button data-do="slot" data-n="${i}"><img src="${p.data}" alt="${views[i][0]}"><small>${['Front','Back','Spine','Page / wear'][i]}</small></button>`).join('')}</div>
     <div class="row"><h3>${esc(clean.title)}</h3><strong class="price">${priceLabel(clean)}</strong></div>
-    ${offerTerms(clean)}
+    ${tags(clean)}${setList(clean)}${offerTerms(clean)}
     <p>${esc(clean.author)} · ${esc(edition(clean))}</p><p class="location">${icon('pin',17)}${esc(clean.college)}</p>
     ${clean.newPrice?`<p>New-copy price · ${money(clean.newPrice)}</p>`: ''}
     ${overpriced(clean.price,clean.newPrice)?'<p class="warning">Your asking price is higher than the new-copy price. Check both amounts before publishing.</p>':''}
@@ -178,10 +186,10 @@ function comparablePrice(items,fields) {
   const normalize=value=>searchWords(value||'').join(' ');
   const title=normalize(fields.title),author=normalize(fields.author);
   const grade=conditions.indexOf(fields.condition),amount=Number(fields.newPrice);
-  if(!title||!author||grade<0) return null;
+  if(!title||!author||grade<0||fields.bundle) return null;
   const candidates=[];
   for(const b of items) {
-    if(b.demo||b.sample||b.mine||b.status!=='completed'||(b.listingType||'sale')!=='sale'
+    if(b.demo||b.sample||b.mine||b.items||b.status!=='completed'||(b.listingType||'sale')!=='sale'
        ||!(b.price>0)||normalize(b.title)!==title||normalize(b.author)!==author) continue;
     const other=conditions.indexOf(b.condition),gap=Math.abs(grade-other);
     if(other<0||gap>1) continue;
@@ -239,6 +247,10 @@ function updateListingType() {
   form.elements.wanted.disabled=!exchange;
   form.elements.wanted.required=exchange;
   form.querySelector('[data-exchange]').hidden=!exchange;
+  const bundle=form.elements.bundle.value==='yes';
+  form.elements.items.disabled=!bundle;
+  form.elements.items.required=bundle;
+  form.querySelector('[data-bundle]').hidden=!bundle;
   form.querySelector('[data-donation]').hidden=type!=='donation';
   $('#price-guide').hidden=!sale;
   priceHint();
